@@ -19,102 +19,105 @@ export default function TelegramLoginButton({
   className = '',
   disabled = false,
 }: TelegramLoginButtonProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const cleanBotUsername = botUsername.replace(/^@/, '').trim();
   const onAuthRef = useRef(onAuth);
   onAuthRef.current = onAuth;
 
-  const [loadingWidget, setLoadingWidget] = useState(true);
-  const [verifying, setVerifying] = useState(false);
-  const [widgetError, setWidgetError] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [waitingBot, setWaitingBot] = useState(false);
+  const [botUrl, setBotUrl] = useState('');
+  const [sessionId, setSessionId] = useState('');
+  const [error, setError] = useState('');
 
-  const cleanBotUsername = botUsername.replace(/^@/, '').trim();
-
+  // Poll Firestore session while waiting for user to press Start in @AlhadaafEduBot
   useEffect(() => {
-    (window as any).onTelegramAuth = async (user: TelegramUser) => {
-      setWidgetError('');
-      setVerifying(true);
+    if (!waitingBot || !sessionId) return;
+
+    let active = true;
+    const poll = async () => {
       try {
-        const res = await fetch('/api/auth/telegram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user }),
-        });
+        const res = await fetch(`/api/auth/telegram/session?id=${encodeURIComponent(sessionId)}`);
         const data = await res.json();
-        if (!res.ok) {
-          setWidgetError(data?.error || 'تعذر التحقق من حساب Telegram.');
-          setVerifying(false);
-          return;
+        if (active && data?.status === 'verified' && data?.user) {
+          setWaitingBot(false);
+          onAuthRef.current(data.user);
         }
-        onAuthRef.current(user);
-      } catch {
-        setWidgetError('حدث خطأ في الاتصال أثناء التحقق من Telegram.');
-      } finally {
-        setVerifying(false);
-      }
+      } catch {}
     };
 
-    const container = containerRef.current;
-    if (!container) return;
-    container.innerHTML = '';
-    setLoadingWidget(true);
-    setWidgetError('');
-
-    const script = document.createElement('script');
-    script.src = 'https://telegram.org/js/telegram-widget.js?22';
-    script.setAttribute('data-telegram-login', cleanBotUsername);
-    script.setAttribute('data-size', 'large');
-    script.setAttribute('data-radius', '16');
-    script.setAttribute('data-request-access', 'write');
-    script.setAttribute('data-userpic', 'true');
-    script.setAttribute('data-onauth', 'onTelegramAuth(user)');
-    script.async = true;
-
-    script.onload = () => {
-      setLoadingWidget(false);
-    };
-
-    script.onerror = () => {
-      setLoadingWidget(false);
-      setWidgetError('تعذر تحميل زر Telegram الرسمي. تأكد من الاتصال أو من إعداد /setdomain في @BotFather.');
-    };
-
-    container.appendChild(script);
+    const intervalId = setInterval(poll, 2000);
+    const timeoutId = setTimeout(() => {
+      if (active) setWaitingBot(false);
+    }, 180000);
 
     return () => {
-      if (container) {
-        container.innerHTML = '';
-      }
+      active = false;
+      clearInterval(intervalId);
+      clearTimeout(timeoutId);
     };
-  }, [cleanBotUsername]);
+  }, [waitingBot, sessionId]);
+
+  const handleOpenTelegramBot = async () => {
+    setError('');
+    setStarting(true);
+    try {
+      const res = await fetch('/api/auth/telegram/session', { method: 'POST' });
+      const data = await res.json();
+
+      if (!res.ok || !data?.botUrl) {
+        setError('تعذر تجهيز رابط البوت، حاول مرة أخرى.');
+        return;
+      }
+
+      setBotUrl(data.botUrl);
+      setSessionId(data.sessionId);
+      setWaitingBot(true);
+
+      // Open Telegram bot directly
+      window.open(data.botUrl, '_blank', 'noopener,noreferrer');
+    } catch {
+      setError('حدث خطأ في الاتصال بالخادم، حاول مرة أخرى.');
+    } finally {
+      setStarting(false);
+    }
+  };
 
   return (
-    <div
-      className={`w-full rounded-2xl border border-[#24A1DE]/25 bg-[#24A1DE]/5 dark:bg-[#24A1DE]/10 p-3 text-center space-y-2 ${
-        disabled || verifying ? 'opacity-60 pointer-events-none' : ''
-      } ${className}`}
-    >
-      <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#1E88BE] dark:text-[#5bc0f8]">
-        <svg className="h-3.5 w-3.5 fill-current shrink-0" viewBox="0 0 24 24">
+    <div className="w-full space-y-2.5">
+      <button
+        type="button"
+        disabled={disabled || starting}
+        onClick={handleOpenTelegramBot}
+        className={`w-full flex items-center justify-center gap-2.5 rounded-2xl bg-[#24A1DE] hover:bg-[#1E88BE] text-white p-3 text-xs font-bold shadow-md shadow-[#24A1DE]/20 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50 cursor-pointer ${className}`}
+      >
+        <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24">
           <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
         </svg>
-        <span>{verifying ? 'جاري التحقق من حساب Telegram...' : buttonText}</span>
-      </div>
+        <span>{starting ? 'جاري فتح بوت تيليجرام...' : buttonText}</span>
+      </button>
 
-      {/* Official Telegram Login Widget container */}
-      <div
-        ref={containerRef}
-        className="flex justify-center items-center min-h-[40px] [&>iframe]:mx-auto"
-      />
-
-      {loadingWidget && (
-        <p className="text-[10px] text-slate-400 animate-pulse">
-          جاري تحميل زر Telegram الرسمي (@{cleanBotUsername})...
-        </p>
+      {waitingBot && botUrl && (
+        <div className="rounded-2xl border border-[#24A1DE]/30 bg-[#24A1DE]/10 p-3.5 text-center space-y-2 animate-fade-in">
+          <p className="text-xs font-bold text-slate-800 dark:text-white">
+            افتح البوت <span className="text-[#24A1DE]" dir="ltr">@{cleanBotUsername}</span> واضغط على زر <span className="text-[#24A1DE]">بدء (Start)</span>
+          </p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            سيرسل لك البوت رسالة بها زر «تأكيد الدخول للمنصة الآن»، وبمجرد الضغط سيتم تسجيل دخولك باسمك الحقيقي على تيليجرام.
+          </p>
+          <a
+            href={botUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#24A1DE] hover:bg-[#1E88BE] text-white px-4 py-2 text-[11px] font-bold shadow-sm transition-colors"
+          >
+            <span>فتح بوت @{cleanBotUsername} في تيليجرام</span>
+          </a>
+        </div>
       )}
 
-      {widgetError && (
-        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-          {widgetError}
+      {error && (
+        <p className="text-center text-[11px] font-medium text-rose-600 dark:text-rose-400">
+          {error}
         </p>
       )}
     </div>
