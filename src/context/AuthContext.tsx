@@ -258,7 +258,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const tgEmail = `tg_${telegramUser.id}@telegram.alhadaf.edu`;
     const tgPassword = `TG_ALHADAF_${telegramUser.id}_AUTH_2026`;
-    const displayName = `${telegramUser.first_name || ''} ${telegramUser.last_name || ''}`.trim() || telegramUser.username || `طالب تيليجرام ${telegramUser.id}`;
+    const fullNameFromTg = `${telegramUser.first_name || ''} ${telegramUser.last_name || ''}`.trim();
+    const displayName = fullNameFromTg || (telegramUser.username ? `@${telegramUser.username}` : 'مستخدم تيليجرام');
 
     let fbUser: User;
     try {
@@ -310,19 +311,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     if (isAdminUser) userProfile.role = 'superadmin';
-    if (telegramUser.photo_url && !userProfile.photoURL) {
+    if (fullNameFromTg && (!userProfile.displayName || userProfile.displayName.startsWith('طالب '))) {
+      userProfile.displayName = fullNameFromTg;
+    }
+    if (telegramUser.photo_url) {
       userProfile.photoURL = telegramUser.photo_url;
     }
-    if (telegramUser.username && !userProfile.telegramUsername) {
+    if (telegramUser.username) {
       userProfile.telegramUsername = telegramUser.username;
-    }
-    if (typeof window !== 'undefined') {
-      try {
-        const savedTgPhone = localStorage.getItem('alhadaf_tg_phone');
-        if (savedTgPhone && !userProfile.phoneNumber) {
-          userProfile.phoneNumber = savedTgPhone;
-        }
-      } catch {}
     }
 
     setProfile(userProfile);
