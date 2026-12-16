@@ -92,7 +92,7 @@ export default function FeaturesSection() {
                 className={`reveal ${cardsVisible ? 'visible' : ''} ${delayClass(idx)} group relative flex flex-col items-start p-6 rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/80 hover:bg-white dark:hover:bg-slate-900 hover:shadow-xl dark:hover:shadow-card-dark hover:-translate-y-1 transition-all duration-300`}
               >
                 {/* Gradient icon badge */}
-                <div className={`flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-tr ${item.color} text-white shadow-md mb-5 group-hover:scale-110 group-hover:shadow-lg transition-all duration-300`}>
+                <div className={`flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr ${item.color} text-white shadow-md mb-5 group-hover:scale-110 group-hover:shadow-lg transition-all duration-300`}>
                   <Icon className="h-6 w-6" />
                 </div>
                 

@@ -17,7 +17,8 @@ import {
   Globe2, 
   BookA, 
   ArrowLeft,
-  GraduationCap
+  GraduationCap,
+  Dna
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, any> = {
@@ -30,6 +31,7 @@ const ICON_MAP: Record<string, any> = {
   Globe2,
   BookA,
   BookOpen,
+  Dna,
 };
 
 export default function CurriculumExplorer() {
@@ -133,7 +135,7 @@ export default function CurriculumExplorer() {
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
-                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br ${subject.color} text-white shadow-md group-hover:scale-110 transition-transform duration-300`}>
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl bg-[#4F5DE4] bg-gradient-to-br ${subject.color} text-white shadow-md group-hover:scale-110 transition-transform duration-300`}>
                       <IconComponent className="h-6 w-6" />
                     </div>
                     <span className="text-[10px] font-bold text-[#4F5DE4] dark:text-[#aab5f5] bg-[#F1F2FD] dark:bg-[#1A1736] px-2.5 py-1 rounded-full border border-[#E0E3FD] dark:border-[#373261]">
