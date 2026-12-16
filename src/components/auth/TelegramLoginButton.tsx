@@ -12,6 +12,12 @@ interface TelegramLoginButtonProps {
   mode?: 'login' | 'register';
 }
 
+function createSessionId(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const time = Date.now().toString(36);
+  return `${time}${rand}`;
+}
+
 export default function TelegramLoginButton({
   onAuth,
   botUsername = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot',
@@ -23,13 +29,11 @@ export default function TelegramLoginButton({
   const onAuthRef = useRef(onAuth);
   onAuthRef.current = onAuth;
 
-  const [starting, setStarting] = useState(false);
   const [waitingBot, setWaitingBot] = useState(false);
   const [botUrl, setBotUrl] = useState('');
   const [sessionId, setSessionId] = useState('');
-  const [error, setError] = useState('');
 
-  // Poll Firestore session while waiting for user to press Start in @AlhadaafEduBot
+  // Poll session while waiting for user to press Start in @AlhadaafEduBot
   useEffect(() => {
     if (!waitingBot || !sessionId) return;
 
@@ -57,43 +61,37 @@ export default function TelegramLoginButton({
     };
   }, [waitingBot, sessionId]);
 
-  const handleOpenTelegramBot = async () => {
-    setError('');
-    setStarting(true);
-    try {
-      const res = await fetch('/api/auth/telegram/session', { method: 'POST' });
-      const data = await res.json();
+  const handleOpenTelegramBot = () => {
+    const newSessionId = createSessionId();
+    const url = `https://t.me/${cleanBotUsername}?start=login_${newSessionId}`;
 
-      if (!res.ok || !data?.botUrl) {
-        setError('تعذر تجهيز رابط البوت، حاول مرة أخرى.');
-        return;
-      }
+    setSessionId(newSessionId);
+    setBotUrl(url);
+    setWaitingBot(true);
 
-      setBotUrl(data.botUrl);
-      setSessionId(data.sessionId);
-      setWaitingBot(true);
+    // Open synchronously inside click event so mobile & desktop browsers never block it
+    window.open(url, '_blank', 'noopener,noreferrer');
 
-      // Open Telegram bot directly
-      window.open(data.botUrl, '_blank', 'noopener,noreferrer');
-    } catch {
-      setError('حدث خطأ في الاتصال بالخادم، حاول مرة أخرى.');
-    } finally {
-      setStarting(false);
-    }
+    // Register pending session in background without blocking the UI
+    fetch('/api/auth/telegram/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: newSessionId }),
+    }).catch(() => {});
   };
 
   return (
     <div className="w-full space-y-2.5">
       <button
         type="button"
-        disabled={disabled || starting}
+        disabled={disabled}
         onClick={handleOpenTelegramBot}
         className={`w-full flex items-center justify-center gap-2.5 rounded-2xl bg-[#24A1DE] hover:bg-[#1E88BE] text-white p-3 text-xs font-bold shadow-md shadow-[#24A1DE]/20 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50 cursor-pointer ${className}`}
       >
         <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24">
           <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
         </svg>
-        <span>{starting ? 'جاري فتح بوت تيليجرام...' : buttonText}</span>
+        <span>{buttonText}</span>
       </button>
 
       {waitingBot && botUrl && (
@@ -113,12 +111,6 @@ export default function TelegramLoginButton({
             <span>فتح بوت @{cleanBotUsername} في تيليجرام</span>
           </a>
         </div>
-      )}
-
-      {error && (
-        <p className="text-center text-[11px] font-medium text-rose-600 dark:text-rose-400">
-          {error}
-        </p>
       )}
     </div>
   );

@@ -4,37 +4,37 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 const BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot').replace(/^@/, '');
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
 
-let webhookEnsured = false;
-
-async function ensureTelegramWebhook() {
-  if (webhookEnsured) return;
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
-  if (!botToken) return;
-  try {
-    const webhookUrl = `${SITE_URL}/api/telegram/webhook`;
-    const res = await fetch(
-      `https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(webhookUrl)}`,
-      { signal: AbortSignal.timeout(3000) }
-    );
-    const data = await res.json();
-    if (data?.ok) {
-      webhookEnsured = true;
-    }
-  } catch {}
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
 }
 
-export async function POST() {
-  const sessionId = crypto.randomBytes(12).toString('hex');
-  await ensureTelegramWebhook();
+export async function POST(req: NextRequest) {
+  let sessionId = '';
+  try {
+    const body = await req.json();
+    if (body?.sessionId && typeof body.sessionId === 'string') {
+      sessionId = body.sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    }
+  } catch {}
+
+  if (!sessionId) {
+    sessionId = crypto.randomBytes(12).toString('hex');
+  }
 
   if (db) {
     try {
-      await setDoc(doc(db, 'telegram_login_sessions', sessionId), {
-        status: 'pending',
-        createdAt: Date.now(),
-      });
+      await withTimeout(
+        setDoc(doc(db, 'telegram_login_sessions', sessionId), {
+          status: 'pending',
+          createdAt: Date.now(),
+        }),
+        2000,
+        undefined
+      );
     } catch {}
   }
 
@@ -56,8 +56,12 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const snap = await getDoc(doc(db, 'telegram_login_sessions', sessionId));
-    if (!snap.exists()) {
+    const snap = await withTimeout(
+      getDoc(doc(db, 'telegram_login_sessions', sessionId)),
+      2000,
+      null
+    );
+    if (!snap || !snap.exists()) {
       return NextResponse.json({ status: 'pending' });
     }
     const data = snap.data();
