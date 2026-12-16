@@ -75,6 +75,9 @@ export interface Quiz {
   questions: Question[];
   durationMinutes?: number;
   passingScore?: number;
+  isPremium?: boolean;
+  createdBy?: string;
+  createdByName?: string;
   createdAt: string;
 }
 
@@ -122,6 +125,7 @@ export interface Lesson {
   viewsCount: number;
   likesCount: number;
   featured?: boolean;
+  isPremium?: boolean;
   createdBy?: string;
   createdByName?: string;
   updatedBy?: string;
@@ -192,9 +196,35 @@ export interface UserProfile {
   gradeId?: number | string;
   stage?: StageType;
   savedLessons?: string[];
+  completedLessons?: string[];
+  xpPoints?: number;
   quizHistory?: QuizResult[];
+  subscription?: SubscriptionInfo;
   createdAt: string;
   warnMessage?: string;
+}
+
+export type SubscriptionPlanId = 'free' | 'monthly' | 'term' | 'annual';
+
+export interface SubscriptionInfo {
+  planId: SubscriptionPlanId;
+  planName: string;
+  status: 'active' | 'expired' | 'none';
+  startedAt?: string;
+  expiresAt?: string;
+  activationCode?: string;
+}
+
+export interface ActivationCode {
+  code: string;
+  planId: SubscriptionPlanId;
+  durationDays: number;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  createdAt: string;
+  createdBy?: string;
+  note?: string;
 }
 
 export type LiveClassStatus = 'scheduled' | 'live' | 'ended' | 'cancelled' | 'SCHEDULED' | 'LIVE' | 'ENDED' | 'CANCELLED';

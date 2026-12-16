@@ -30,7 +30,8 @@ import {
   Check,
   X,
   Printer,
-  ExternalLink
+  ExternalLink,
+  Crown
 } from 'lucide-react';
 
 interface LessonPageProps {
@@ -39,7 +40,7 @@ interface LessonPageProps {
 
 export default function LessonPage({ params }: LessonPageProps) {
   const { getLessonById, lessons, quizzes, updateLesson } = useLessons();
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, user, hasActiveSub, markLessonCompleted, isLessonCompleted } = useAuth();
   
   // Find in dynamic lessons or fallback
   const lesson = getLessonById(params.id) || 
@@ -350,11 +351,30 @@ export default function LessonPage({ params }: LessonPageProps) {
           {/* Main Content */}
           <div className="lg:col-span-8 space-y-8">
             
-            {/* Embedded Video Player */}
-            <VideoPlayer
-              youtubeId={lesson.youtubeId}
-              title={lesson.title}
-            />
+            {/* Embedded Video Player (or Subscription Gate for Premium Lessons) */}
+            {lesson.isPremium && !hasActiveSub ? (
+              <div className="rounded-3xl border border-gold-500/40 bg-gradient-to-br from-[#1A1736] via-[#242045] to-[#2A254D] p-10 text-center text-white shadow-2xl space-y-4">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gold-500/20 text-gold-400 border border-gold-500/30">
+                  <Crown className="h-8 w-8" />
+                </div>
+                <h2 className="text-xl font-black font-heading">هذا الدرس مخصص للمشتركين</h2>
+                <p className="text-xs text-[#d0d5f9] max-w-md mx-auto leading-relaxed">
+                  اشترك في إحدى باقات منصة الهَدَّاف أو فعّل كود الاشتراك لفتح هذا الدرس وكافة المذكرات والاختبارات التفاعلية.
+                </p>
+                <Link
+                  href="/pricing"
+                  className="inline-flex items-center gap-2 rounded-xl bg-gold-500 hover:bg-gold-600 text-slate-950 px-6 py-3 text-xs font-black shadow-lg transition-all"
+                >
+                  <Crown className="h-4 w-4" />
+                  <span>عرض الباقات وتفعيل الاشتراك</span>
+                </Link>
+              </div>
+            ) : (
+              <VideoPlayer
+                youtubeId={lesson.youtubeId}
+                title={lesson.title}
+              />
+            )}
 
             {/* Lesson Title & Info Box */}
             <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 sm:p-8 shadow-sm">
@@ -391,9 +411,24 @@ export default function LessonPage({ params }: LessonPageProps) {
                 {lesson.description}
               </p>
 
-              {/* Social Share */}
+              {/* Social Share & Mark Completed */}
               <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
                 <ShareButtons title={lesson.title} />
+
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => markLessonCompleted(lesson.id)}
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
+                      isLessonCompleted(lesson.id)
+                        ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
+                        : 'border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{isLessonCompleted(lesson.id) ? 'تم إتمام الدرس ✓ (+25 XP)' : 'تحديد الدرس كمكتمل (+25 نقطة)'}</span>
+                  </button>
+                )}
               </div>
             </div>
 

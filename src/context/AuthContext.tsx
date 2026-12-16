@@ -18,6 +18,7 @@ import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where } fro
 import { auth, googleProvider, db, RecaptchaVerifier, signInWithPhoneNumber } from '@/lib/firebase';
 import { QuizResult, UserProfile, CountryCode, StageType, UserRole, TelegramUser } from '@/types';
 import { normalizeRole } from '@/lib/rbac';
+import { hasActiveSubscription } from '@/lib/subscriptions';
 
 interface AuthContextType {
   user: User | null;
@@ -26,7 +27,9 @@ interface AuthContextType {
   isModerator: boolean;
   isSuperAdmin: boolean;
   isCountrySupervisor: boolean;
+  isTeacher: boolean;
   isStudent: boolean;
+  hasActiveSub: boolean;
   userCountry: CountryCode;
   loading: boolean;
   needsCurriculumSelection: boolean;
@@ -74,6 +77,8 @@ interface AuthContextType {
   saveQuizResult: (result: QuizResult) => Promise<void>;
   toggleSaveLesson: (lessonId: string) => Promise<void>;
   isLessonSaved: (lessonId: string) => boolean;
+  markLessonCompleted: (lessonId: string) => Promise<void>;
+  isLessonCompleted: (lessonId: string) => boolean;
   updateUserProfile: (data: Partial<UserProfile>) => Promise<void>;
 }
 
@@ -792,7 +797,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const saveQuizResult = async (result: QuizResult) => {
     if (!profile) return;
     const updatedHistory = [result, ...(profile.quizHistory || [])];
-    const updatedProfile = { ...profile, quizHistory: updatedHistory };
+    const earnedXp = result.passed ? 50 : 15;
+    const updatedProfile = {
+      ...profile,
+      quizHistory: updatedHistory,
+      xpPoints: (profile.xpPoints || 0) + earnedXp,
+    };
     setProfile(updatedProfile);
     try {
       localStorage.setItem(`alhadaf_user_${profile.uid}`, JSON.stringify(updatedProfile));
@@ -819,12 +829,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return !!profile?.savedLessons?.includes(lessonId);
   };
 
+  const markLessonCompleted = async (lessonId: string) => {
+    if (!profile) return;
+    const completed = profile.completedLessons || [];
+    const already = completed.includes(lessonId);
+    const nextCompleted = already ? completed.filter(id => id !== lessonId) : [...completed, lessonId];
+    const nextXp = already ? Math.max(0, (profile.xpPoints || 0) - 25) : (profile.xpPoints || 0) + 25;
+    const updatedProfile = {
+      ...profile,
+      completedLessons: nextCompleted,
+      xpPoints: nextXp,
+    };
+    setProfile(updatedProfile);
+    try {
+      localStorage.setItem(`alhadaf_user_${profile.uid}`, JSON.stringify(updatedProfile));
+      upsertUserInLocalList(updatedProfile);
+    } catch {}
+    await syncProfileToFirestore(updatedProfile);
+  };
+
+  const isLessonCompleted = (lessonId: string): boolean => {
+    return !!profile?.completedLessons?.includes(lessonId);
+  };
+
   const normalized = normalizeRole(profile?.role, user?.email);
   const isSuperAdmin = normalized === 'SUPER_ADMIN';
   const isCountrySupervisor = normalized === 'COUNTRY_SUPERVISOR';
+  const isTeacher = normalized === 'TEACHER';
   const isStudent = normalized === 'STUDENT';
   const isAdmin = isSuperAdmin;
   const isModerator = isCountrySupervisor;
+  const hasActiveSub = hasActiveSubscription(profile);
   const userCountry: CountryCode = (profile?.assignedCountry || profile?.countryId || profile?.country || 'sa') as CountryCode;
 
   return (
@@ -836,7 +871,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isModerator,
         isSuperAdmin,
         isCountrySupervisor,
+        isTeacher,
         isStudent,
+        hasActiveSub,
         userCountry,
         loading,
         needsCurriculumSelection,
@@ -854,6 +891,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         saveQuizResult,
         toggleSaveLesson,
         isLessonSaved,
+        markLessonCompleted,
+        isLessonCompleted,
         updateUserProfile,
       }}
     >

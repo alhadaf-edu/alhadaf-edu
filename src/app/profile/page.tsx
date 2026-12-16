@@ -15,12 +15,15 @@ import {
   BookOpen, 
   Clock, 
   LogIn,
-  Sparkles
+  Sparkles,
+  Crown,
+  BookOpenCheck,
+  Trophy
 } from 'lucide-react';
 import Link from 'next/link';
 
 export default function ProfilePage() {
-  const { user, profile, isAdmin, loading } = useAuth();
+  const { user, profile, isAdmin, isTeacher, hasActiveSub, loading } = useAuth();
   const [activeTab, setActiveTab] = useState<'saved' | 'quizzes' | 'badges'>('saved');
 
   if (loading) {
@@ -58,6 +61,13 @@ export default function ProfilePage() {
 
   const savedLessonIds = profile?.savedLessons || [];
   const savedLessons = INITIAL_LESSONS.filter((l) => savedLessonIds.includes(l.id));
+  const completedLessons = profile?.completedLessons || [];
+  const xpPoints = profile?.xpPoints || 0;
+  const studentLevel =
+    xpPoints >= 300 ? 'نجم الهَدَّاف 🌟' :
+    xpPoints >= 150 ? 'متفوق 🏅' :
+    xpPoints >= 50 ? 'مجتهد 🔥' :
+    'مبتدئ ✨';
   const quizHistory = profile?.quizHistory || [];
 
   const passedQuizzesCount = quizHistory.filter((q) => q.passed).length;
@@ -109,16 +119,34 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            {/* Quick Actions if Admin */}
-            {isAdmin && (
+            {/* Quick Actions */}
+            <div className="flex flex-wrap gap-2">
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="flex items-center gap-2 rounded-2xl bg-gold-500 hover:bg-gold-600 text-slate-950 font-black px-5 py-2.5 text-xs shadow-lg transition-all"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>دخول لوحة تحكم المشرف</span>
+                </Link>
+              )}
+              {isTeacher && (
+                <Link
+                  href="/teacher"
+                  className="flex items-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-black px-5 py-2.5 text-xs shadow-lg transition-all"
+                >
+                  <BookOpenCheck className="h-4 w-4" />
+                  <span>لوحة المعلم</span>
+                </Link>
+              )}
               <Link
-                href="/admin"
-                className="flex items-center gap-2 rounded-2xl bg-gold-500 hover:bg-gold-600 text-slate-950 font-black px-5 py-2.5 text-xs shadow-lg transition-all"
+                href="/pricing"
+                className="flex items-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold px-4 py-2.5 text-xs transition-all"
               >
-                <ShieldCheck className="h-4 w-4" />
-                <span>دخول لوحة تحكم المشرف</span>
+                <Crown className="h-4 w-4 text-gold-400" />
+                <span>{hasActiveSub && profile?.subscription?.planName ? profile.subscription.planName : 'ترقية الاشتراك'}</span>
               </Link>
-            )}
+            </div>
 
           </div>
 
@@ -145,9 +173,9 @@ export default function ProfilePage() {
             <div>
               <div className="text-2xl font-black text-amber-400 font-heading flex items-center justify-center gap-1">
                 <Flame className="h-5 w-5 text-amber-400" />
-                <span>3 أيام</span>
+                <span>{xpPoints} XP</span>
               </div>
-              <div className="text-xs text-slate-300 mt-0.5">سلسلة التعلم اليومي</div>
+              <div className="text-xs text-slate-300 mt-0.5">{studentLevel}</div>
             </div>
           </div>
 
@@ -177,6 +205,18 @@ export default function ProfilePage() {
           >
             <Award className="h-4 w-4" />
             <span>نتائج الاختبارات ({quizHistory.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('badges')}
+            className={`flex items-center gap-2 pb-3.5 px-4 text-xs sm:text-sm font-bold border-b-2 transition-all ${
+              activeTab === 'badges'
+                ? 'border-primary-600 text-primary-600 dark:border-gold-400 dark:text-gold-400'
+                : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Trophy className="h-4 w-4" />
+            <span>الإنجازات والنقاط</span>
           </button>
         </div>
 
@@ -265,6 +305,50 @@ export default function ProfilePage() {
                 </Link>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Tab 3: Badges & Progress */}
+        {activeTab === 'badges' && (
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-3">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="text-slate-800 dark:text-white">التقدم في الدروس المكتملة ({completedLessons.length} درس)</span>
+                <span className="text-primary-600 dark:text-gold-400">{xpPoints} نقطة خبرة (XP)</span>
+              </div>
+              <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-primary-600 to-gold-500 transition-all duration-500"
+                  style={{ width: `${Math.min(100, Math.max(5, completedLessons.length * 10))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+              {[
+                { title: 'بداية الانطلاق', desc: 'أكمل درسك الأول (+25 XP)', unlocked: completedLessons.length >= 1 },
+                { title: 'بطل الاختبارات', desc: 'اجتز 3 اختبارات تفاعلية بنجاح', unlocked: passedQuizzesCount >= 3 },
+                { title: 'نجم التفوق', desc: 'اجمع 150 نقطة خبرة أو أكثر', unlocked: xpPoints >= 150 },
+              ].map((badge, i) => (
+                <div
+                  key={i}
+                  className={`rounded-3xl border p-6 text-center space-y-2 transition-all ${
+                    badge.unlocked
+                      ? 'border-gold-500/50 bg-amber-50/50 dark:bg-amber-950/20 shadow-md'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 opacity-60'
+                  }`}
+                >
+                  <Trophy className={`h-10 w-10 mx-auto ${badge.unlocked ? 'text-gold-500' : 'text-slate-400'}`} />
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white">{badge.title}</h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{badge.desc}</p>
+                  <span className={`inline-block rounded-full px-3 py-0.5 text-[10px] font-black ${
+                    badge.unlocked ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                  }`}>
+                    {badge.unlocked ? 'تم الفتح ✓' : 'مقفلة'}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

@@ -4,7 +4,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import { STAGES, SUBJECTS, ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
-import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus } from '@/types';
+import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId } from '@/types';
+import { SUBSCRIPTION_PLANS, generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { db } from '@/lib/firebase';
@@ -43,7 +44,9 @@ import {
   Mail,
   Calendar,
   Search,
-  ChevronDown
+  ChevronDown,
+  KeyRound,
+  Copy
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -61,7 +64,7 @@ export default function AdminDashboardPage() {
     setSyncMode 
   } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'users'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'subscriptions' | 'users'>('overview');
   
   // Country isolation filter in Admin Dashboard ('all' or specific CountryCode)
   const [adminCountry, setAdminCountry] = useState<CountryCode | 'all'>('all');
@@ -87,6 +90,65 @@ export default function AdminDashboardPage() {
   const [userActionMsg, setUserActionMsg] = useState('');
 
   const [usersLoading, setUsersLoading] = useState(false);
+
+  // ─── SUBSCRIPTIONS & ACTIVATION CODES STATE ─────────────────────────────
+  const [activationCodes, setActivationCodes] = useState<ActivationCode[]>([]);
+  const [newCodePlan, setNewCodePlan] = useState<SubscriptionPlanId>('term');
+  const [newCodeMaxUses, setNewCodeMaxUses] = useState<number>(1);
+  const [newCodeNote, setNewCodeNote] = useState('');
+  const [generatingCode, setGeneratingCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState('');
+
+  const fetchActivationCodes = useCallback(async () => {
+    if (!db) return;
+    try {
+      const snap = await getDocs(collection(db, 'activation_codes'));
+      const list: ActivationCode[] = [];
+      snap.forEach((d) => list.push(d.data() as ActivationCode));
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setActivationCodes(list);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'subscriptions' && isAdmin) {
+      fetchActivationCodes();
+    }
+  }, [activeTab, isAdmin, fetchActivationCodes]);
+
+  const handleGenerateCode = async () => {
+    if (!db) return;
+    setGeneratingCode(true);
+    try {
+      const plan = getPlanById(newCodePlan);
+      const codeStr = generateActivationCodeString(newCodePlan);
+      const newCode: ActivationCode = {
+        code: codeStr,
+        planId: newCodePlan,
+        durationDays: plan.durationDays || 30,
+        maxUses: Math.max(1, Number(newCodeMaxUses) || 1),
+        usedCount: 0,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+        createdBy: profile?.displayName || 'المشرف العام',
+        note: newCodeNote.trim() || undefined,
+      };
+      await setDoc(doc(db, 'activation_codes', codeStr), newCode);
+      setActivationCodes((prev) => [newCode, ...prev]);
+      setNewCodeNote('');
+    } finally {
+      setGeneratingCode(false);
+    }
+  };
+
+  const handleToggleCodeActive = async (codeObj: ActivationCode) => {
+    if (!db) return;
+    const nextActive = !codeObj.isActive;
+    await updateDoc(doc(db, 'activation_codes', codeObj.code), { isActive: nextActive });
+    setActivationCodes((prev) =>
+      prev.map((c) => (c.code === codeObj.code ? { ...c, isActive: nextActive } : c))
+    );
+  };
 
   const ALL_USERS_KEY = 'alhadaf_all_users_v1';
 
@@ -635,6 +697,7 @@ export default function AdminDashboardPage() {
             { id: 'live_classes', label: 'الحصص المباشرة والصفوف', icon: Radio, adminOnly: false },
             { id: 'quizzes', label: `الاختبارات (${filteredQuizzes.length})`, icon: HelpCircle, adminOnly: false },
             { id: 'youtube', label: 'YouTube', icon: RefreshCw, adminOnly: true },
+            { id: 'subscriptions', label: 'الاشتراكات والأكواد', icon: KeyRound, adminOnly: true },
             { id: 'users', label: `المستخدمون والمشرفون (${allUsers.length})`, icon: Users, adminOnly: true },
           ].filter(t => !t.adminOnly || isAdmin).map((tab) => (
             <button
@@ -913,6 +976,152 @@ export default function AdminDashboardPage() {
               <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? 'جاري فحص ومزامنة الفيديوهات وقوائم التشغيل...' : 'بدء المزامنة وحفظ التحديثات الآن'}</span>
             </button>
+          </div>
+        )}
+
+        {/* ─── TAB 5.5: SUBSCRIPTIONS & ACTIVATION CODES ─── */}
+        {activeTab === 'subscriptions' && isAdmin && (
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <KeyRound className="h-5 w-5 text-gold-500" />
+                  <span>توليد أكواد تفعيل الاشتراكات</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  أنشئ كود تفعيل للطلاب بعد استلام التحويل عبر البوت أو المحافظ الإلكترونية، ليقوم الطالب بتفعيله في صفحة الباقات.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">الباقة:</label>
+                  <select
+                    value={newCodePlan}
+                    onChange={(e) => setNewCodePlan(e.target.value as SubscriptionPlanId)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {SUBSCRIPTION_PLANS.filter((p) => p.id !== 'free').map((p) => (
+                      <option key={p.id} value={p.id}>{p.name} ({p.durationDays} يوم)</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">عدد مرات الاستخدام:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={newCodeMaxUses}
+                    onChange={(e) => setNewCodeMaxUses(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">ملاحظة (اختياري):</label>
+                  <input
+                    type="text"
+                    placeholder="اسم الطالب أو رقم الإيصال"
+                    value={newCodeNote}
+                    onChange={(e) => setNewCodeNote(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateCode}
+                  disabled={generatingCode}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-gold-500 hover:bg-gold-600 text-slate-950 font-black py-2.5 px-4 text-xs shadow transition-all disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{generatingCode ? 'جاري التوليد...' : 'توليد كود جديد'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+              <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                  أكواد التفعيل المُنشأة ({activationCodes.length})
+                </h4>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">الكود</th>
+                      <th className="px-4 py-3 font-bold">الباقة</th>
+                      <th className="px-4 py-3 font-bold">الاستخدام</th>
+                      <th className="px-4 py-3 font-bold">ملاحظة</th>
+                      <th className="px-4 py-3 font-bold">الحالة</th>
+                      <th className="px-4 py-3 font-bold">إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activationCodes.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                          لا توجد أكواد تفعيل بعد. اضغط «توليد كود جديد» للبدء.
+                        </td>
+                      </tr>
+                    ) : (
+                      activationCodes.map((c) => {
+                        const plan = getPlanById(c.planId);
+                        return (
+                          <tr key={c.code} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                            <td className="px-4 py-3 font-mono font-black text-primary-600 dark:text-gold-400" dir="ltr">
+                              {c.code}
+                            </td>
+                            <td className="px-4 py-3 font-bold text-slate-800 dark:text-slate-200">
+                              {plan.name}
+                            </td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                              {c.usedCount} / {c.maxUses}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                              {c.note || '—'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                                c.isActive && c.usedCount < c.maxUses
+                                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                              }`}>
+                                {c.usedCount >= c.maxUses ? 'مستخدم بالكامل' : c.isActive ? 'فعّال' : 'معطّل'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(c.code);
+                                  setCopiedCode(c.code);
+                                  setTimeout(() => setCopiedCode(''), 2000);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                              >
+                                <Copy className="h-3 w-3" />
+                                <span>{copiedCode === c.code ? 'تم النسخ' : 'نسخ'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCodeActive(c)}
+                                className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              >
+                                {c.isActive ? 'تعطيل' : 'تفعيل'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 

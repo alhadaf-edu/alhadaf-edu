@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Quiz, QuizResult } from '@/types';
-import { CheckCircle2, XCircle, Award, RotateCcw, ArrowLeft, ArrowRight, HelpCircle, Check, Sparkles } from 'lucide-react';
+import { CheckCircle2, XCircle, Award, RotateCcw, ArrowLeft, ArrowRight, HelpCircle, Check, Sparkles, Clock } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useAuth } from '@/context/AuthContext';
 
@@ -17,6 +17,8 @@ export default function QuizComponent({ quiz, onComplete }: QuizComponentProps) 
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
   const [reviewMode, setReviewMode] = useState<boolean>(false);
+  const initialSeconds = (quiz.durationMinutes && quiz.durationMinutes > 0) ? quiz.durationMinutes * 60 : 0;
+  const [timeLeft, setTimeLeft] = useState<number>(initialSeconds);
 
   const questions = quiz.questions || [];
   const currentQuestion = questions[currentStep];
@@ -41,7 +43,7 @@ export default function QuizComponent({ quiz, onComplete }: QuizComponentProps) 
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = useCallback(() => {
     setIsSubmitted(true);
     let correctCount = 0;
     const userAnswersArray: number[] = [];
@@ -83,6 +85,24 @@ export default function QuizComponent({ quiz, onComplete }: QuizComponentProps) 
         // confetti fallback
       }
     }
+  }, [questions, selectedAnswers, quiz.id, quiz.title, quiz.passingScore, saveQuizResult, onComplete]);
+
+  useEffect(() => {
+    if (initialSeconds <= 0 || isSubmitted || reviewMode) return;
+    if (timeLeft <= 0) {
+      handleSubmit();
+      return;
+    }
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [initialSeconds, timeLeft, isSubmitted, reviewMode, handleSubmit]);
+
+  const formatTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
   };
 
   const handleReset = () => {
@@ -90,6 +110,7 @@ export default function QuizComponent({ quiz, onComplete }: QuizComponentProps) 
     setIsSubmitted(false);
     setReviewMode(false);
     setCurrentStep(0);
+    setTimeLeft(initialSeconds);
   };
 
   if (questions.length === 0) {
@@ -173,12 +194,48 @@ export default function QuizComponent({ quiz, onComplete }: QuizComponentProps) 
           </p>
         </div>
 
-        <div className="text-left">
+        <div className="flex items-center gap-2 text-left">
+          {initialSeconds > 0 && !isSubmitted && (
+            <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-black font-mono border ${
+              timeLeft <= 60
+                ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800 animate-pulse'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-gold-400 border-amber-200 dark:border-amber-800'
+            }`} dir="ltr">
+              <Clock className="h-3.5 w-3.5" />
+              {formatTimer(timeLeft)}
+            </span>
+          )}
           <span className="inline-flex items-center rounded-full bg-primary-50 dark:bg-primary-950/60 px-3 py-1 text-xs font-bold text-primary-600 dark:text-gold-400 border border-primary-100 dark:border-primary-800">
             أجبت على {answeredCount} / {questions.length}
           </span>
         </div>
       </div>
+
+      {/* Quick Question Palette */}
+      {questions.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 mt-3">
+          {questions.map((_, idx) => {
+            const answered = selectedAnswers[idx] !== undefined;
+            const isCurrent = idx === currentStep;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setCurrentStep(idx)}
+                className={`h-7 w-7 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  isCurrent
+                    ? 'bg-primary-600 text-white ring-2 ring-primary-300 dark:ring-gold-400'
+                    : answered
+                      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200'
+                }`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Progress Bar */}
       <div className="my-4 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
