@@ -61,9 +61,10 @@ export default function Navbar() {
   const aboutRef = useRef<HTMLDivElement>(null);
 
   /* ─── Current country ─── */
+  const effectiveCountry = (!canAccessAdmin && profile?.country) ? profile.country : selectedCountry;
   const currentCountry =
-    ARAB_COUNTRIES.find((c) => c.code === selectedCountry) || ARAB_COUNTRIES[0];
-  const stages = getStagesForCountry(selectedCountry);
+    ARAB_COUNTRIES.find((c) => c.code === effectiveCountry) || ARAB_COUNTRIES[0];
+  const stages = getStagesForCountry(effectiveCountry);
 
   const countryName = currentCountry.name
     .replace('المملكة العربية ', '')

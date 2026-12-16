@@ -41,6 +41,7 @@ function RegisterPageContent() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [country, setCountry] = useState<CountryCode>('sa');
   const [stage, setStage] = useState<StageType>('middle');
   const [gradeNumber, setGradeNumber] = useState<number>(1);
@@ -158,6 +159,11 @@ function RegisterPageContent() {
 
     if (password.length < 6) {
       setError('كلمة المرور يجب أن تكون 6 خانات على الأقل.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError('كلمتا المرور غير متطابقتين، يرجى التأكد منهما.');
       return;
     }
 
@@ -359,29 +365,23 @@ function RegisterPageContent() {
               </div>
             </div>
 
-            {/* 4. Country Selector */}
+            {/* 4. Country Selector (Dropdown) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                 <Globe2 className="h-3.5 w-3.5 text-primary-500" />
                 <span>الدولة والمنهج:</span>
               </label>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <select
+                value={country}
+                onChange={(e) => handleCountryChange(e.target.value as CountryCode)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 px-3 text-xs font-bold text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+              >
                 {ARAB_COUNTRIES.filter(c => c.code !== 'general').map((c) => (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => handleCountryChange(c.code)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border-2 py-2 px-1 text-center transition-all text-[10px] font-bold leading-tight cursor-pointer ${
-                      country === c.code
-                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 shadow-sm'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:border-primary-300'
-                    }`}
-                  >
-                    <span className="text-xl">{c.flag}</span>
-                    <span>{c.name.replace('المملكة العربية ', '').replace('جمهورية ', '').replace(' العربية المتحدة', '').replace(' الأردنية الهاشمية', '')}</span>
-                  </button>
+                  <option key={c.code} value={c.code}>
+                    {c.flag} {c.name}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
             {/* 5. Stage & Grade */}
@@ -435,22 +435,46 @@ function RegisterPageContent() {
               </div>
             </div>
 
-            {/* 7. Password (Required) */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                كلمة المرور (تُستخدم لتسجيل الدخول لاحقاً):
-              </label>
-              <div className="relative">
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="•••••••• (6 خانات على الأقل)"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
-                />
-                <Lock className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
+            {/* 7. Password & Confirm Password (Required) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  كلمة المرور:
+                </label>
+                <div className="relative">
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="•••••••• (6 خانات+)"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+                  />
+                  <Lock className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  تأكيد كلمة المرور:
+                </label>
+                <div className="relative">
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="أعد كتابة كلمة المرور"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className={`w-full rounded-xl border bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:outline-none ${
+                      confirmPassword && confirmPassword !== password
+                        ? 'border-rose-500 focus:border-rose-500'
+                        : 'border-slate-300 dark:border-slate-700 focus:border-primary-500'
+                    }`}
+                  />
+                  <Lock className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
+                </div>
               </div>
             </div>
 

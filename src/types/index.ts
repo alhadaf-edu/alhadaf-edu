@@ -155,7 +155,7 @@ export interface Comment {
   replyTo?: string;
 }
 
-export type UserRole = 'superadmin' | 'moderator' | 'student' | 'teacher' | 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'STUDENT';
+export type UserRole = 'superadmin' | 'moderator' | 'student' | 'teacher' | 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'TEACHER' | 'STUDENT';
 export type UserStatus = 'active' | 'banned' | 'warned';
 
 export interface TelegramUser {

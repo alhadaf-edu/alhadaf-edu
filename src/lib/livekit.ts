@@ -18,7 +18,7 @@ export interface LiveKitTokenResult {
   serverUrl: string;
   identity: string;
   name: string;
-  role: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'STUDENT';
+  role: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'TEACHER' | 'STUDENT';
   canPublish: boolean;
   canSubscribe: boolean;
   canPublishData: boolean;

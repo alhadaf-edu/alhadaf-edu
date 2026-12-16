@@ -14,9 +14,10 @@ export interface RBACContext {
  * Normalizes any legacy or new role name into standard internal roles:
  * - 'SUPER_ADMIN' (المشرف العام)
  * - 'COUNTRY_SUPERVISOR' (مشرف الدولة)
+ * - 'TEACHER' (المعلم)
  * - 'STUDENT' (الطالب)
  */
-export function normalizeRole(role?: string | null, email?: string | null): 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'STUDENT' {
+export function normalizeRole(role?: string | null, email?: string | null): 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'TEACHER' | 'STUDENT' {
   const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'alhadaafpro@gmail.com';
   if (email && email.toLowerCase() === adminEmail.toLowerCase()) {
     return 'SUPER_ADMIN';
@@ -28,9 +29,11 @@ export function normalizeRole(role?: string | null, email?: string | null): 'SUP
   if (r === 'superadmin' || r === 'super_admin' || r === 'admin') {
     return 'SUPER_ADMIN';
   }
-  if (r === 'moderator' || r === 'country_supervisor' || r === 'supervisor' || r === 'teacher') {
-    // Note: 'teacher' legacy role is safely migrated to 'COUNTRY_SUPERVISOR'
+  if (r === 'moderator' || r === 'country_supervisor' || r === 'supervisor') {
     return 'COUNTRY_SUPERVISOR';
+  }
+  if (r === 'teacher') {
+    return 'TEACHER';
   }
   return 'STUDENT';
 }
@@ -98,10 +101,10 @@ export function canManageLiveClass(
 ): { allowed: boolean; reason?: string } {
   const normRole = normalizeRole(user.role, user.email);
 
-  if (normRole === 'STUDENT') {
+  if (normRole === 'STUDENT' || normRole === 'TEACHER') {
     return {
       allowed: false,
-      reason: 'عذراً، الطلاب لا يملكون صلاحية إنشاء أو تعديل الحصص المباشرة.'
+      reason: 'عذراً، إدارة الحصص المباشرة متاحة فقط للمشرفين.'
     };
   }
 
