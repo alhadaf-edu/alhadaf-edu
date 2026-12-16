@@ -9,7 +9,8 @@ const PUBLIC_PATHS = [
   '/auth/login',
   '/auth/register',
   '/auth/forgot-password',
-  '/auth/select-curriculum'
+  '/auth/select-curriculum',
+  '/auth/telegram-callback'
 ];
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {

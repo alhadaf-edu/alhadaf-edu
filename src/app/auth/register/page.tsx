@@ -1,39 +1,123 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import IslamicPattern from '@/components/layout/IslamicPattern';
-import TelegramLoginButton from '@/components/auth/TelegramLoginButton';
 import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
 import { CountryCode, StageType, TelegramUser } from '@/types';
-import { User, Mail, Lock, UserPlus, AlertCircle, Globe2 } from 'lucide-react';
+import {
+  User,
+  Mail,
+  Lock,
+  UserPlus,
+  AlertCircle,
+  Globe2,
+  GraduationCap,
+  BookOpenCheck,
+  CheckCircle2,
+  LogIn,
+  Loader2,
+} from 'lucide-react';
 
-export default function RegisterPage() {
+const BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot').replace(/^@/, '');
+
+function createSessionId(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const time = Date.now().toString(36);
+  return `${time}${rand}`;
+}
+
+function RegisterPageContent() {
   const router = useRouter();
-  const { registerWithEmail, loginWithGoogle, loginWithTelegram, user } = useAuth();
+  const searchParams = useSearchParams();
+  const { registerWithTelegramPhone } = useAuth();
   const { setSelectedCountry } = useLessons();
 
+  const [accountType, setAccountType] = useState<'student' | 'teacher'>('student');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [country, setCountry] = useState<CountryCode>('eg'); // مصر افتراضي
-  const [stage, setStage] = useState<StageType>('secondary');
+  const [country, setCountry] = useState<CountryCode>('sa');
+  const [stage, setStage] = useState<StageType>('middle');
   const [gradeNumber, setGradeNumber] = useState<number>(1);
+
+  // Telegram Bot Phone Verification State
+  const [verifiedTgUser, setVerifiedTgUser] = useState<TelegramUser | null>(null);
+  const [waitingBot, setWaitingBot] = useState(false);
+  const [botUrl, setBotUrl] = useState('');
+  const [sessionId, setSessionId] = useState('');
+
   const [loading, setLoading] = useState(false);
-  const [socialPending, setSocialPending] = useState(false);
   const [error, setError] = useState('');
 
-  // After Social sign-up, redirect to select-curriculum or curriculum
+  // Handle direct return from Telegram Bot via ?tg_token=...
   useEffect(() => {
-    if (socialPending && user) {
-      setSocialPending(false);
-      router.push('/auth/select-curriculum');
-    }
-  }, [user, socialPending, router]);
+    const tgToken = searchParams.get('tg_token');
+    if (!tgToken) return;
+
+    let cancelled = false;
+    const verifyToken = async () => {
+      try {
+        const res = await fetch('/api/auth/telegram/verify-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tgToken }),
+        });
+        const data = await res.json();
+        if (!cancelled && res.ok && data?.verified && data?.user) {
+          const tgUser = data.user as TelegramUser;
+          setVerifiedTgUser(tgUser);
+          setWaitingBot(false);
+          const tgName = `${tgUser.first_name || ''} ${tgUser.last_name || ''}`.trim();
+          if (tgName && !name.trim()) {
+            setName(tgName);
+          }
+        }
+      } catch {}
+    };
+
+    verifyToken();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams]);
+
+  // Poll Firestore session while waiting for user to share phone in @AlhadaafEduBot
+  useEffect(() => {
+    if (!waitingBot || !sessionId || verifiedTgUser) return;
+
+    let active = true;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/auth/telegram/session?id=${encodeURIComponent(sessionId)}`);
+        const data = await res.json();
+        if (active && data?.status === 'verified' && data?.user) {
+          const tgUser = data.user as TelegramUser;
+          setVerifiedTgUser(tgUser);
+          setWaitingBot(false);
+          const tgName = `${tgUser.first_name || ''} ${tgUser.last_name || ''}`.trim();
+          if (tgName) {
+            setName((prev) => prev.trim() || tgName);
+          }
+        }
+      } catch {}
+    };
+
+    const intervalId = setInterval(poll, 2000);
+    const timeoutId = setTimeout(() => {
+      if (active) setWaitingBot(false);
+    }, 240000);
+
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+      clearTimeout(timeoutId);
+    };
+  }, [waitingBot, sessionId, verifiedTgUser]);
 
   const stages = getStagesForCountry(country);
 
@@ -44,19 +128,58 @@ export default function RegisterPage() {
     setGradeNumber(1);
   };
 
+  const handleStartTelegramVerification = () => {
+    setError('');
+    const newSessionId = createSessionId();
+    const url = `https://t.me/${BOT_USERNAME}?start=verify_${newSessionId}`;
+
+    setSessionId(newSessionId);
+    setBotUrl(url);
+    setWaitingBot(true);
+
+    // Open synchronously so browsers never block it
+    window.open(url, '_blank', 'noopener,noreferrer');
+
+    fetch('/api/auth/telegram/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: newSessionId }),
+    }).catch(() => {});
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setLoading(true);
 
+    if (!verifiedTgUser || !verifiedTgUser.phone_number) {
+      setError('يرجى التحقق من رقم هاتفك أولاً عبر بوت تيليجرام (@AlhadaafEduBot).');
+      return;
+    }
+
+    if (password.length < 6) {
+      setError('كلمة المرور يجب أن تكون 6 خانات على الأقل.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      await registerWithEmail(name.trim(), email.trim(), password, country, stage, gradeNumber);
+      await registerWithTelegramPhone({
+        name: name.trim(),
+        email: email.trim() || undefined,
+        password,
+        phoneNumber: verifiedTgUser.phone_number,
+        telegramUser: verifiedTgUser,
+        accountType,
+        country,
+        stage,
+        gradeNumber,
+      });
       setSelectedCountry(country);
       router.push('/curriculum');
     } catch (err: any) {
       console.error('Registration error:', err);
       if (err.code === 'auth/email-already-in-use') {
-        setError('هذا البريد الإلكتروني مسجل بالفعل، يرجى تسجيل الدخول.');
+        setError('هذا الرقم أو البريد مسجل بالفعل! يمكنك تسجيل الدخول مباشرة برقم هاتفك وكلمة المرور.');
       } else if (err.code === 'auth/weak-password') {
         setError('كلمة المرور ضعيفة، يرجى إدخال 6 خانات على الأقل.');
       } else {
@@ -67,60 +190,47 @@ export default function RegisterPage() {
     }
   };
 
-  const handleGoogle = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      setSocialPending(true);
-      await loginWithGoogle();
-    } catch (err: any) {
-      setSocialPending(false);
-      setError('تعذر التسجيل بواسطة Google.');
-      setLoading(false);
-    }
-  };
-
-  const handleTelegramAuth = async (tgUser: TelegramUser) => {
-    setError('');
-    setLoading(true);
-    try {
-      setSocialPending(true);
-      await loginWithTelegram(tgUser, true);
-    } catch (err: any) {
-      console.error('Telegram register error:', err);
-      setSocialPending(false);
-      setError('تعذر التسجيل بواسطة Telegram.');
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-screen py-10 flex items-center justify-center bg-slate-50/70 dark:bg-slate-950/70 relative">
       <IslamicPattern variant="stars" opacity={0.05} />
 
       <div className="relative w-full max-w-lg px-4 sm:px-6">
-        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/95 p-8 shadow-2xl backdrop-blur-xl">
-
-          {/* Logo & Title */}
-          <div className="text-center mb-7">
-            <Link href="/" className="inline-block group mb-3">
-              <div className="relative mx-auto flex h-18 w-18 items-center justify-center overflow-hidden rounded-3xl border-2 border-gold-500/40 bg-slate-950 p-1.5 shadow-glow transition-transform duration-300 group-hover:scale-105">
+        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/95 p-7 sm:p-9 shadow-2xl backdrop-blur-xl">
+          {/* Header */}
+          <div className="text-center mb-6">
+            <Link href="/" className="inline-block group mb-2.5">
+              <div className="relative mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border-2 border-gold-500/40 bg-slate-950 p-1 shadow-glow transition-transform duration-300 group-hover:scale-105">
                 <Image
                   src="/logo.png"
                   alt="شعار منصة الهَدَّاف"
-                  width={64}
-                  height={64}
+                  width={56}
+                  height={56}
                   className="object-contain"
                   priority
                 />
               </div>
             </Link>
             <h1 className="text-xl font-black text-slate-900 dark:text-white font-heading">
-              إنشاء حساب طالب جديد
+              إنشاء حساب جديد في «الهَدَّاف»
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              اختر دولتك ومنهجك الدراسي ليُخصَّص لك المحتوى التفاعلي تلقائياً
+              تحقق من رقمك عبر بوت تيليجرام وأنشئ كلمة مرور للدخول لاحقاً في أي وقت
             </p>
+          </div>
+
+          {/* Mode Switcher: Login vs Register */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 dark:bg-slate-800/80 p-1.5 mb-6">
+            <Link
+              href="/auth/login"
+              className="flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-primary-600 dark:hover:text-gold-400 transition-colors"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>تسجيل الدخول</span>
+            </Link>
+            <div className="flex items-center justify-center gap-1.5 rounded-xl bg-white dark:bg-slate-900 py-2.5 text-xs font-black text-primary-600 dark:text-gold-400 shadow-sm">
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>إنشاء حساب جديد</span>
+            </div>
           </div>
 
           {/* Error Message */}
@@ -131,42 +241,107 @@ export default function RegisterPage() {
             </div>
           )}
 
-          {/* ── Quick Social Sign-up Buttons ── */}
-          <div className="space-y-2.5 mb-5">
-            {/* Google Sign-in */}
-            <button
-              type="button"
-              onClick={handleGoogle}
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 p-3 text-xs font-bold text-slate-700 dark:text-slate-200 shadow-sm transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
-            >
-              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-              </svg>
-              <span>التسجيل السريع بحساب Google</span>
-            </button>
-
-            {/* Telegram Sign-in */}
-            <TelegramLoginButton
-              onAuth={handleTelegramAuth}
-              disabled={loading}
-              mode="register"
-              buttonText="التسجيل السريع بحساب Telegram"
-            />
-          </div>
-
-          <div className="relative my-5 flex items-center justify-center">
-            <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
-            <span className="bg-white dark:bg-slate-900 px-3 text-[11px] font-bold text-slate-400">
-              أو بالبريد الإلكتروني واختيار المنهج
-            </span>
-          </div>
-
           <form onSubmit={handleRegister} className="space-y-4">
-            {/* Full Name */}
+            {/* 1. Account Type: Student or Teacher */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+                نوع الحساب:
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAccountType('student')}
+                  className={`flex items-center justify-center gap-2 rounded-2xl border-2 py-3 px-3 text-xs font-bold transition-all cursor-pointer ${
+                    accountType === 'student'
+                      ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:border-primary-300'
+                  }`}
+                >
+                  <GraduationCap className="h-4 w-4" />
+                  <span>حساب طالب</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountType('teacher')}
+                  className={`flex items-center justify-center gap-2 rounded-2xl border-2 py-3 px-3 text-xs font-bold transition-all cursor-pointer ${
+                    accountType === 'teacher'
+                      ? 'border-gold-500 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-gold-400 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:border-gold-400'
+                  }`}
+                >
+                  <BookOpenCheck className="h-4 w-4" />
+                  <span>حساب معلم</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Telegram Bot Phone Verification */}
+            <div className="rounded-2xl border border-[#24A1DE]/30 bg-[#24A1DE]/5 dark:bg-[#24A1DE]/10 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black text-slate-800 dark:text-white">
+                  التحقق برقم الهاتف عبر بوت تيليجرام:
+                </span>
+                {verifiedTgUser && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2.5 py-0.5 text-[10px] font-black">
+                    <CheckCircle2 className="h-3 w-3" />
+                    تم التحقق
+                  </span>
+                )}
+              </div>
+
+              {verifiedTgUser ? (
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 p-3 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {verifiedTgUser.first_name} {verifiedTgUser.last_name || ''}
+                    </p>
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono" dir="ltr">
+                      {verifiedTgUser.phone_number}
+                      {verifiedTgUser.username ? ` • @${verifiedTgUser.username}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStartTelegramVerification}
+                    className="text-[11px] font-bold text-[#24A1DE] hover:underline shrink-0"
+                  >
+                    تغيير
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleStartTelegramVerification}
+                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#24A1DE] hover:bg-[#1E88BE] text-white py-2.5 px-4 text-xs font-bold shadow-md shadow-[#24A1DE]/20 transition-all cursor-pointer"
+                  >
+                    <svg className="h-4 w-4 fill-current shrink-0" viewBox="0 0 24 24">
+                      <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
+                    </svg>
+                    <span>التحقق بواسطة بوت تيليجرام (@{BOT_USERNAME})</span>
+                  </button>
+
+                  {waitingBot && botUrl && (
+                    <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#24A1DE]/30 p-3 text-center space-y-1.5 animate-fade-in">
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        داخل البوت اضغط «بدء (Start)» ثم «📱 مشاركة رقم هاتفي للتحقق»
+                      </p>
+                      <a
+                        href={botUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block text-[11px] font-bold text-[#24A1DE] underline"
+                      >
+                        إعادة فتح @{BOT_USERNAME} في تيليجرام
+                      </a>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* 3. Full Name */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 الاسم الكامل:
@@ -175,7 +350,7 @@ export default function RegisterPage() {
                 <input
                   type="text"
                   required
-                  placeholder="محمد أحمد"
+                  placeholder="محمد أحمد علي"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
@@ -184,12 +359,11 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Country Selection */}
+            {/* 4. Country Selector */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                 <Globe2 className="h-3.5 w-3.5 text-primary-500" />
-                اختر دولتك / منهجك الدراسي:
-                <span className="text-rose-500 font-black">*</span>
+                <span>الدولة والمنهج:</span>
               </label>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {ARAB_COUNTRIES.filter(c => c.code !== 'general').map((c) => (
@@ -210,7 +384,7 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Stage & Grade Selectors */}
+            {/* 5. Stage & Grade */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -243,33 +417,34 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Email */}
+            {/* 6. Email (Optional) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                البريد الإلكتروني:
+                البريد الإلكتروني (اختياري):
               </label>
               <div className="relative">
                 <input
                   type="email"
-                  required
                   placeholder="name@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+                  dir="ltr"
                 />
                 <Mail className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
               </div>
             </div>
 
-            {/* Password */}
+            {/* 7. Password (Required) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                كلمة المرور:
+                كلمة المرور (تُستخدم لتسجيل الدخول لاحقاً):
               </label>
               <div className="relative">
                 <input
                   type="password"
                   required
+                  minLength={6}
                   placeholder="•••••••• (6 خانات على الأقل)"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -298,13 +473,26 @@ export default function RegisterPage() {
           {/* Footer Link */}
           <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
             <span>لديك حساب بالفعل؟ </span>
-            <Link href="/auth/login" className="font-bold text-primary-600 dark:text-gold-400 hover:underline">
-              تسجيل الدخول
+            <Link href="/auth/login" className="text-primary-600 dark:text-gold-400 font-bold hover:underline">
+              سجّل الدخول الآن
             </Link>
           </div>
-
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <Loader2 className="h-10 w-10 text-primary-600 animate-spin" />
+        </div>
+      }
+    >
+      <RegisterPageContent />
+    </Suspense>
   );
 }

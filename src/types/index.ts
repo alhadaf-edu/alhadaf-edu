@@ -164,6 +164,7 @@ export interface TelegramUser {
   last_name?: string;
   username?: string;
   photo_url?: string;
+  phone_number?: string;
   auth_date: number;
   hash?: string;
 }
@@ -172,12 +173,16 @@ export interface UserProfile {
   uid: string;
   id?: string;
   email: string;
+  authEmail?: string;
   displayName: string;
   name?: string;
   photoURL?: string;
   phoneNumber?: string;
+  phoneDigits?: string;
   telegramId?: number;
   telegramUsername?: string;
+  telegramVerified?: boolean;
+  accountType?: 'student' | 'teacher';
   role: UserRole;
   status?: UserStatus;
   assignedCountry?: CountryCode;

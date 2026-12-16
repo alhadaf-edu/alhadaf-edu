@@ -33,6 +33,18 @@ interface AuthContextType {
   loginWithGoogle: (rememberMe?: boolean) => Promise<void>;
   loginWithTelegram: (telegramUser: TelegramUser, rememberMe?: boolean) => Promise<void>;
   loginWithEmail: (email: string, pass: string, rememberMe?: boolean) => Promise<void>;
+  loginWithIdentifier: (identifier: string, pass: string, rememberMe?: boolean) => Promise<void>;
+  registerWithTelegramPhone: (data: {
+    name: string;
+    email?: string;
+    password: string;
+    phoneNumber: string;
+    telegramUser: TelegramUser;
+    accountType: 'student' | 'teacher';
+    country: CountryCode;
+    stage: StageType;
+    gradeNumber: number;
+  }) => Promise<void>;
   registerWithEmail: (
     name: string, 
     email: string, 
@@ -350,6 +362,141 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn('Set persistence note:', e);
     }
     await signInWithEmailAndPassword(auth, email, pass);
+  };
+
+  const normalizePhoneDigits = (phone: string): string => {
+    return phone.replace(/\D/g, '').replace(/^00/, '');
+  };
+
+  const loginWithIdentifier = async (identifier: string, pass: string, rememberMe: boolean = true) => {
+    if (!auth) throw new Error('Firebase Auth not available');
+    try {
+      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('alhadaf_remember_me', rememberMe ? 'true' : 'false');
+      }
+    } catch (e) {
+      console.warn('Set persistence note:', e);
+    }
+
+    const clean = identifier.trim();
+    if (clean.includes('@')) {
+      await signInWithEmailAndPassword(auth, clean, pass);
+      return;
+    }
+
+    const digits = normalizePhoneDigits(clean);
+    if (digits.length < 6) {
+      throw new Error('يرجى إدخال رقم هاتف صحيح أو بريد إلكتروني.');
+    }
+
+    let resolvedAuthEmail = '';
+    const localNoZero = digits.replace(/^0+/, '');
+
+    // 1. Check local cache first
+    const localUsers = getAllUsersLocal();
+    const localMatch = localUsers.find(u => {
+      const uDigits = (u.phoneDigits || u.phoneNumber || '').replace(/\D/g, '');
+      return uDigits === digits || (localNoZero.length >= 8 && uDigits.endsWith(localNoZero));
+    });
+    if (localMatch) {
+      resolvedAuthEmail = localMatch.authEmail || localMatch.email || '';
+    }
+
+    // 2. Query Firestore if not resolved yet
+    if (!resolvedAuthEmail && db) {
+      try {
+        const q = query(collection(db, 'users'), where('phoneDigits', '==', digits));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const data = snap.docs[0].data() as UserProfile;
+          resolvedAuthEmail = data.authEmail || data.email || '';
+        } else {
+          const q2 = query(collection(db, 'users'), where('phoneNumber', '==', `+${digits}`));
+          const snap2 = await getDocs(q2);
+          if (!snap2.empty) {
+            const data = snap2.docs[0].data() as UserProfile;
+            resolvedAuthEmail = data.authEmail || data.email || '';
+          }
+        }
+      } catch (err) {
+        console.warn('Phone lookup warning:', err);
+      }
+    }
+
+    if (!resolvedAuthEmail) {
+      resolvedAuthEmail = `tgphone_${digits}@alhadaf.edu`;
+    }
+
+    await signInWithEmailAndPassword(auth, resolvedAuthEmail, pass);
+  };
+
+  const registerWithTelegramPhone = async (data: {
+    name: string;
+    email?: string;
+    password: string;
+    phoneNumber: string;
+    telegramUser: TelegramUser;
+    accountType: 'student' | 'teacher';
+    country: CountryCode;
+    stage: StageType;
+    gradeNumber: number;
+  }) => {
+    if (!auth) throw new Error('Firebase Auth not available');
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('alhadaf_remember_me', 'true');
+      }
+    } catch {}
+
+    const digits = normalizePhoneDigits(data.phoneNumber);
+    const formattedPhone = `+${digits}`;
+    const cleanEmail = data.email?.trim() || '';
+    const authEmail = cleanEmail || `tgphone_${digits}@alhadaf.edu`;
+
+    const res = await createUserWithEmailAndPassword(auth, authEmail, data.password);
+    if (res.user) {
+      try {
+        await updateProfile(res.user, {
+          displayName: data.name.trim(),
+          photoURL: data.telegramUser.photo_url || undefined,
+        });
+      } catch {}
+
+      const isAdminEmail = cleanEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      const newProfile: UserProfile = {
+        uid: res.user.uid,
+        email: cleanEmail,
+        authEmail,
+        displayName: data.name.trim(),
+        photoURL: data.telegramUser.photo_url || undefined,
+        phoneNumber: formattedPhone,
+        phoneDigits: digits,
+        telegramId: data.telegramUser.id,
+        telegramUsername: data.telegramUser.username || undefined,
+        telegramVerified: true,
+        accountType: data.accountType,
+        role: isAdminEmail ? 'superadmin' : (data.accountType === 'teacher' ? 'teacher' : 'student'),
+        status: 'active',
+        country: data.country,
+        stage: data.stage,
+        gradeNumber: data.gradeNumber,
+        savedLessons: [],
+        quizHistory: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      setProfile(newProfile);
+      setNeedsCurriculumSelection(false);
+      try {
+        localStorage.setItem(`alhadaf_user_${res.user.uid}`, JSON.stringify(newProfile));
+        localStorage.setItem(COUNTRY_STORAGE_KEY, data.country);
+        upsertUserInLocalList(newProfile);
+      } catch {}
+
+      await syncProfileToFirestore(newProfile);
+    }
   };
 
   const registerWithEmail = async (
@@ -696,6 +843,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginWithGoogle,
         loginWithTelegram,
         loginWithEmail,
+        loginWithIdentifier,
+        registerWithTelegramPhone,
         registerWithEmail,
         checkPhoneNumberExists,
         sendPhoneOTP,
