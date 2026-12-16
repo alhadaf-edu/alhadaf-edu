@@ -133,7 +133,10 @@ export const metadata: Metadata = {
     },
   },
   verification: {
-    google: 'google31fb6c9dbc97f2fe',
+    google: [
+      'google31fb6c9dbc97f2fe',
+      'FjRzKfNxmW5Tm8f_kGlCU3-Z69kYdjX4Iy45zFQuH6E',
+    ],
   },
   category: 'education',
 };
