@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { useAdSense } from '@/context/AdSenseContext';
 import { useLessons } from '@/context/LessonsContext';
 import { STAGES, SUBJECTS, ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus } from '@/types';
@@ -17,7 +16,6 @@ import {
   Video, 
   Radio, 
   HelpCircle, 
-  DollarSign, 
   TrendingUp, 
   Plus, 
   Trash2, 
@@ -51,7 +49,6 @@ import Link from 'next/link';
 
 export default function AdminDashboardPage() {
   const { user, isAdmin, isModerator, profile, loading: authLoading } = useAuth();
-  const { settings: adSettings, updateSettings: updateAdSettings } = useAdSense();
   const { 
     lessons, 
     quizzes, 
@@ -64,7 +61,7 @@ export default function AdminDashboardPage() {
     setSyncMode 
   } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'ads' | 'users'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'users'>('overview');
   
   // Country isolation filter in Admin Dashboard ('all' or specific CountryCode)
   const [adminCountry, setAdminCountry] = useState<CountryCode | 'all'>('all');
@@ -77,10 +74,6 @@ export default function AdminDashboardPage() {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [syncResultModal, setSyncResultModal] = useState<{ isOpen: boolean; success: boolean; message: string } | null>(null);
-
-  // AdSense config state
-  const [adClientId, setAdClientId] = useState(adSettings.adClient || '');
-  const [adsSavedNotice, setAdsSavedNotice] = useState(false);
 
   // File upload state for lesson modal
   const [uploadingPdf, setUploadingPdf] = useState(false);
@@ -483,13 +476,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // --- Handlers for AdSense Settings ---
-  const handleSaveAds = () => {
-    updateAdSettings({ adClient: adClientId });
-    setAdsSavedNotice(true);
-    setTimeout(() => setAdsSavedNotice(false), 4000);
-  };
-
   return (
     <div className="min-h-screen py-10 bg-slate-50/60 dark:bg-slate-950/40">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -649,7 +635,6 @@ export default function AdminDashboardPage() {
             { id: 'live_classes', label: 'الحصص المباشرة والصفوف', icon: Radio, adminOnly: false },
             { id: 'quizzes', label: `الاختبارات (${filteredQuizzes.length})`, icon: HelpCircle, adminOnly: false },
             { id: 'youtube', label: 'YouTube', icon: RefreshCw, adminOnly: true },
-            { id: 'ads', label: 'AdSense', icon: DollarSign, adminOnly: true },
             { id: 'users', label: `المستخدمون والمشرفون (${allUsers.length})`, icon: Users, adminOnly: true },
           ].filter(t => !t.adminOnly || isAdmin).map((tab) => (
             <button
@@ -928,77 +913,6 @@ export default function AdminDashboardPage() {
               <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? 'جاري فحص ومزامنة الفيديوهات وقوائم التشغيل...' : 'بدء المزامنة وحفظ التحديثات الآن'}</span>
             </button>
-          </div>
-        )}
-
-        {/* --- TAB 5: ADSENSE --- */}
-        {activeTab === 'ads' && (
-          <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm space-y-6">
-            <div>
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <DollarSign className="h-5 w-5 text-gold-500" />
-                <span>إدارة إعلانات Google AdSense</span>
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                تفعيل وتعطيل مواضع الإعلانات وتحديث معرف الناشر.
-              </p>
-            </div>
-
-            <div className="max-w-md">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                معرف الناشر (Google AdSense Client ID):
-              </label>
-              <input
-                type="text"
-                value={adClientId}
-                onChange={(e) => setAdClientId(e.target.value)}
-                placeholder="ca-pub-XXXXXXXXXXXXXXXX"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-              {[
-                { key: 'headerBanner', title: 'إعلان الترويسة العلوي (Header Banner)', desc: 'يظهر في أعلى صفحات الموقع' },
-                { key: 'sidebarSticky', title: 'إعلان الشريط الجانبي الثابت (Sticky Sidebar)', desc: 'يظهر بجانب مشغل الفيديو' },
-                { key: 'inArticle', title: 'إعلان بين الأقسام والدروس (In-Article)', desc: 'يظهر بين محتوى الصفحة' },
-                { key: 'footerBanner', title: 'إعلان التذييل (Footer Banner)', desc: 'يظهر أعلى الفوتر مباشرة' },
-              ].map((slot) => (
-                <div key={slot.key} className="flex items-center justify-between p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
-                  <div>
-                    <h5 className="text-xs font-bold text-slate-900 dark:text-white">{slot.title}</h5>
-                    <p className="text-[11px] text-slate-500">{slot.desc}</p>
-                  </div>
-
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!(adSettings as any)[slot.key]}
-                      onChange={(e) => updateAdSettings({ [slot.key]: e.target.checked })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gold-500"></div>
-                  </label>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-3 pt-4">
-              <button
-                onClick={handleSaveAds}
-                className="flex items-center gap-2 rounded-xl bg-gold-500 hover:bg-gold-600 text-slate-950 font-black px-6 py-2.5 text-xs shadow transition-all"
-              >
-                <Save className="h-4 w-4" />
-                <span>حفظ التعديلات</span>
-              </button>
-
-              {adsSavedNotice && (
-                <span className="text-xs text-emerald-500 font-bold flex items-center gap-1">
-                  <Check className="h-4 w-4" />
-                  <span>تم حفظ الإعدادات بنجاح!</span>
-                </span>
-              )}
-            </div>
           </div>
         )}
 

@@ -3,7 +3,6 @@ import { Noto_Kufi_Arabic, Cairo } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
-import { AdSenseProvider } from '@/context/AdSenseContext';
 import { LessonsProvider } from '@/context/LessonsContext';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
@@ -194,26 +193,19 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
-        <script
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2318347592935177"
-          crossOrigin="anonymous"
-        />
       </head>
       <body className="min-h-screen flex flex-col antialiased selection:bg-gold-500 selection:text-slate-950 transition-colors duration-200">
         <AuthProvider>
           <ThemeProvider>
-            <AdSenseProvider>
-              <LessonsProvider>
-                <AuthGuard>
-                  <Navbar />
-                  <main className="flex-1">
-                    {children}
-                  </main>
-                  <Footer />
-                </AuthGuard>
-              </LessonsProvider>
-            </AdSenseProvider>
+            <LessonsProvider>
+              <AuthGuard>
+                <Navbar />
+                <main className="flex-1">
+                  {children}
+                </main>
+                <Footer />
+              </AuthGuard>
+            </LessonsProvider>
           </ThemeProvider>
         </AuthProvider>
       </body>

@@ -6,7 +6,6 @@ import { useLessons } from '@/context/LessonsContext';
 import { STANDALONE_QUIZZES, INITIAL_LESSONS } from '@/lib/curriculumData';
 import QuizComponent from '@/components/common/QuizComponent';
 import GradeBadge from '@/components/common/GradeBadge';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import { Award, ArrowRight, BookOpen, Clock, Sparkles } from 'lucide-react';
 
 interface QuizPageProps {
@@ -50,17 +49,9 @@ export default function StandaloneQuizPage({ params }: QuizPageProps) {
           <GradeBadge stage={quiz.stage} gradeNumber={quiz.gradeNumber} size="sm" />
         </div>
 
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Main Quiz Runner Box */}
         <div className="mt-6">
           <QuizComponent quiz={quiz} />
-        </div>
-
-        {/* Bottom Banner */}
-        <div className="mt-8">
-          <AdSenseSlot slotType="footerBanner" />
         </div>
 
       </div>

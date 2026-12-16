@@ -11,7 +11,6 @@ import QuizComponent from '@/components/common/QuizComponent';
 import CommentsSection from '@/components/common/CommentsSection';
 import ShareButtons from '@/components/common/ShareButtons';
 import GradeBadge from '@/components/common/GradeBadge';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { LessonAttachment } from '@/types';
 import { 
@@ -345,9 +344,6 @@ export default function LessonPage({ params }: LessonPageProps) {
           </span>
         </nav>
 
-        {/* Top Header Banner Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Main 2-Column Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           
@@ -521,9 +517,6 @@ export default function LessonPage({ params }: LessonPageProps) {
               </div>
             )}
 
-            {/* In-Article Ad */}
-            <AdSenseSlot slotType="inArticle" />
-
             {/* Comments & Discussion */}
             <CommentsSection lessonId={lesson.id} />
 
@@ -532,9 +525,6 @@ export default function LessonPage({ params }: LessonPageProps) {
           {/* Sidebar */}
           <div className="lg:col-span-4 space-y-6">
             
-            {/* Sticky Sidebar Ad */}
-            <AdSenseSlot slotType="sidebarSticky" />
-
             {/* Dedicated Lesson Quiz Callout */}
             <div className="rounded-3xl bg-gradient-to-br from-slate-950 via-primary-950 to-indigo-950 p-6 text-white text-center shadow-xl border border-slate-800 relative overflow-hidden">
               <div className="relative z-10">

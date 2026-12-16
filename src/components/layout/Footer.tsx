@@ -16,7 +16,6 @@ import {
   GraduationCap
 } from 'lucide-react';
 import IslamicPattern from './IslamicPattern';
-import AdSenseSlot from '../common/AdSenseSlot';
 
 export default function Footer() {
   const pathname = usePathname();
@@ -267,11 +266,6 @@ export default function Footer() {
             </ul>
           </div>
 
-        </div>
-
-        {/* Footer Ad */}
-        <div className="mt-8">
-          <AdSenseSlot slotType="footerBanner" />
         </div>
 
         {/* Bottom Line */}

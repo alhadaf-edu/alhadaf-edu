@@ -56,12 +56,10 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-base font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2">
               <FileText className="h-4 w-4 text-gold-500" />
-              <span>3. إعلانات Google AdSense وملفات تعريف الارتباط (Cookies)</span>
+              <span>3. ملفات تعريف الارتباط (Cookies)</span>
             </h2>
             <p>
-              - تستخدم المنصة خدمات Google AdSense لعرض الإعلانات.<br />
-              - تستخدم Google ملفات تعريف الارتباط لعرض الإعلانات للمستخدمين استناداً إلى زياراتهم السابقة لموقعنا أو مواقع أخرى على شبكة الإنترنت.<br />
-              - يمكن للمستخدمين تعطيل استخدام ملفات تعريف الارتباط للإعلانات المخصصة عن طريق زيارة إعدادات إعلانات Google.
+              تستخدم المنصة ملفات تعريف الارتباط والتخزين المحلي لتحسين تجربة التعلم، وحفظ تفضيلات المظهر والمنهج الدراسي، والحفاظ على جلسة تسجيل الدخول بشكل آمن.
             </p>
           </section>
 

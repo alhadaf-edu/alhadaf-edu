@@ -6,7 +6,6 @@ import { useLessons } from '@/context/LessonsContext';
 import { useAuth } from '@/context/AuthContext';
 import { STAGES, SUBJECTS } from '@/lib/curriculumData';
 import GradeBadge from '@/components/common/GradeBadge';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { 
@@ -226,9 +225,6 @@ export default function QuizzesPage() {
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Quizzes List Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredQuizzes.map((quiz) => {
@@ -609,11 +605,6 @@ export default function QuizzesPage() {
             </div>
           </div>
         )}
-
-        {/* Bottom Banner */}
-        <div className="mt-12">
-          <AdSenseSlot slotType="footerBanner" />
-        </div>
 
       </div>
     </div>

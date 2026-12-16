@@ -5,7 +5,6 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useLessons } from '@/context/LessonsContext';
 import { useAuth } from '@/context/AuthContext';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import { Search, Filter, BookOpen, X, Play, Clock, Eye, Globe2, GraduationCap } from 'lucide-react';
 import { ARAB_COUNTRIES, getSubjectsForCountry } from '@/lib/curriculumData';
 import { CountryCode, StageType } from '@/types';
@@ -256,9 +255,6 @@ function SearchContent() {
             )}
           </div>
         </div>
-
-        {/* Ad */}
-        <AdSenseSlot slotType="headerBanner" />
 
         {/* Results */}
         <div className="mt-6">

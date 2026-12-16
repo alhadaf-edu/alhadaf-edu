@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import IslamicPattern from '@/components/layout/IslamicPattern';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import { 
   BookOpenText, 
   Calendar, 
@@ -179,9 +178,6 @@ export default function BlogPage() {
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Articles Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 my-8">
           {articles.map((article) => (
@@ -233,9 +229,6 @@ export default function BlogPage() {
             </Link>
           ))}
         </div>
-
-        {/* Bottom Ad */}
-        <AdSenseSlot slotType="footerBanner" />
 
       </div>
 

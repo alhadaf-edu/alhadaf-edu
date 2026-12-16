@@ -7,7 +7,6 @@ import { getStagesForCountry, getGradesForCountry, getSubjectsForCountry, ARAB_C
 import { useLessons } from '@/context/LessonsContext';
 import { useAuth } from '@/context/AuthContext';
 import LessonCard from '@/components/common/LessonCard';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import { BookOpen, GraduationCap, Globe2, Sparkles } from 'lucide-react';
 import { StageType, CountryCode } from '@/types';
@@ -101,9 +100,6 @@ function CurriculumPageInner() {
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Filters Bar: Grades and Subjects */}
         <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 shadow-sm mb-8 space-y-5">
           
@@ -213,11 +209,6 @@ function CurriculumPageInner() {
             </button>
           </div>
         )}
-
-        {/* Bottom Banner */}
-        <div className="mt-12">
-          <AdSenseSlot slotType="footerBanner" />
-        </div>
 
       </div>
     </div>

@@ -19,7 +19,6 @@ import {
 import { getArticleById, ALL_BLOG_ARTICLES, BlogArticle } from '@/lib/blogData';
 import { db } from '@/lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import ShareButtons from '@/components/common/ShareButtons';
 
 interface ArticlePageProps {
@@ -71,9 +70,6 @@ export default function ArticlePage({ params }: ArticlePageProps) {
             {article.title}
           </span>
         </nav>
-
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
 
         {/* Article Header Card */}
         <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 sm:p-10 shadow-sm space-y-6">
@@ -157,9 +153,6 @@ export default function ArticlePage({ params }: ArticlePageProps) {
           </div>
 
         </div>
-
-        {/* Bottom Ad */}
-        <AdSenseSlot slotType="inArticle" />
 
         {/* Related Articles */}
         <div className="my-10 space-y-6">

@@ -2,7 +2,6 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { fetchChannelVideos, fetchPlaylists } from '@/lib/youtube';
 import LatestYouTubeVideos from '@/components/home/LatestYouTubeVideos';
-import AdSenseSlot from '@/components/common/AdSenseSlot';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import { Youtube, PlaySquare, ListVideo, ExternalLink } from 'lucide-react';
 
@@ -41,9 +40,6 @@ export default async function VideosPage() {
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         
-        {/* Top Ad */}
-        <AdSenseSlot slotType="headerBanner" />
-
         {/* Playlists Section */}
         <div className="mb-14">
           <div className="flex items-center justify-between mb-6">
@@ -110,11 +106,6 @@ export default async function VideosPage() {
 
         {/* Live Channel Videos Grid */}
         <LatestYouTubeVideos videos={videos} />
-
-        {/* Bottom Banner */}
-        <div className="mt-12">
-          <AdSenseSlot slotType="footerBanner" />
-        </div>
 
       </div>
     </div>
