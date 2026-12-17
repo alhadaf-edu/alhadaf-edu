@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { ARAB_COUNTRIES } from '@/lib/curriculumData';
+import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
 import { BookingRequest, DirectMessage, TeacherPost, TeacherProfileData } from '@/types';
 import {
   Award,
@@ -247,12 +247,34 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 {teacher.subjects.map((sub, i) => (
                   <span
-                    key={i}
+                    key={`sub-${i}`}
                     className="rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-3 py-1 text-xs font-bold"
                   >
                     {sub}
                   </span>
                 ))}
+                {(teacher.stages || []).map((stId) => {
+                  const stName = getStagesForCountry(teacher.country).find((s) => s.id === stId)?.name || stId;
+                  return (
+                    <span
+                      key={`st-${stId}`}
+                      className="rounded-xl bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-gold-400 border border-primary-200 dark:border-primary-800/50 px-3 py-1 text-xs font-bold"
+                    >
+                      {stName}
+                    </span>
+                  );
+                })}
+                {(teacher.grades || []).map((g) => {
+                  const label = g === 1 ? 'الأول' : g === 2 ? 'الثاني' : g === 3 ? 'الثالث' : g === 4 ? 'الرابع' : g === 5 ? 'الخامس' : 'السادس';
+                  return (
+                    <span
+                      key={`gr-${g}`}
+                      className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-3 py-1 text-xs font-bold"
+                    >
+                      الصف {label}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           </div>

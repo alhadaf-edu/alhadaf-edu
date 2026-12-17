@@ -134,11 +134,13 @@ export default function Navbar() {
 
   const isAboutActive = pathname === '/about' || pathname === '/contact';
 
+  const isRestrictedStudent = isStudent && !canAccessAdmin && !isTeacher;
+
   /* ─── All links for mobile drawer with dark mode icon colors ─── */
   const mobileMenuLinks = [
     { name: 'الرئيسية',         href: '/',             icon: null,          color: 'text-[#4F5DE4] dark:text-[#aab5f5]', highlight: false },
     { name: 'الحصص المباشرة',   href: '/live-classes', icon: Radio,         color: 'text-red-600 dark:text-red-400',     highlight: true  },
-    { name: 'المناهج الدراسية', href: '/curriculum',   icon: GraduationCap, color: 'text-indigo-600 dark:text-indigo-400', highlight: false },
+    ...(!isRestrictedStudent ? [{ name: 'المناهج الدراسية', href: '/curriculum', icon: GraduationCap, color: 'text-indigo-600 dark:text-indigo-400', highlight: false }] : []),
     { name: 'المعلمون',         href: '/teachers',     icon: BookOpenCheck, color: 'text-emerald-600 dark:text-emerald-400', highlight: false },
     { name: 'البريد والإشعارات', href: '/inbox',       icon: Bell,          color: 'text-amber-600 dark:text-amber-400', highlight: false },
     { name: 'بنك الاختبارات',  href: '/quizzes',      icon: FileQuestion,  color: 'text-amber-600 dark:text-amber-400', highlight: false },
@@ -209,18 +211,20 @@ export default function Navbar() {
             <span>الرئيسية</span>
           </Link>
 
-          {/* 2. المناهج الدراسية */}
-          <Link
-            href="/curriculum"
-            className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
-              isActive('/curriculum')
-                ? 'bg-white dark:bg-[#242045] text-[#4F5DE4] dark:text-[#aab5f5] border-[#4F5DE4]/40 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <GraduationCap className="h-3.5 w-3.5 xl:h-4 xl:w-4 text-indigo-500 dark:text-indigo-400" />
-            <span>المناهج الدراسية</span>
-          </Link>
+          {/* 2. المناهج الدراسية (تظهر للمعلم والمشرف والزائر فقط، وتُخفى عن الطالب المقيد بصفه) */}
+          {!isRestrictedStudent && (
+            <Link
+              href="/curriculum"
+              className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
+                isActive('/curriculum')
+                  ? 'bg-white dark:bg-[#242045] text-[#4F5DE4] dark:text-[#aab5f5] border-[#4F5DE4]/40 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5 xl:h-4 xl:w-4 text-indigo-500 dark:text-indigo-400" />
+              <span>المناهج الدراسية</span>
+            </Link>
+          )}
 
           {/* 3. 🔴 الحصص المباشرة */}
           <Link
@@ -672,8 +676,8 @@ export default function Navbar() {
               })}
             </div>
 
-            {/* ── المراحل الدراسية والمناهج (للمشرف فقط) ── */}
-            {canAccessAdmin && (
+            {/* ── لوحة المراحل الدراسية والمناهج (للمعلم والمشرف فقط) ── */}
+            {(canAccessAdmin || isTeacher) && (
               <div className="mt-3 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
                 <button
                   type="button"

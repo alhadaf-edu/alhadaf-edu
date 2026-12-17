@@ -29,10 +29,19 @@ import {
 } from 'lucide-react';
 
 export default function TeacherDashboardPage() {
-  const { user, profile, isTeacher, isAdmin, loading: authLoading } = useAuth();
+  const { user, profile, isTeacher, isAdmin, loading: authLoading, updateUserProfile } = useAuth();
   const { lessons, quizzes, addLesson, deleteLesson, addQuiz, deleteQuiz } = useLessons();
 
   const [activeTab, setActiveTab] = useState<'lessons' | 'quizzes' | 'posts' | 'bookings' | 'profile'>('lessons');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'profile' || tabParam === 'lessons' || tabParam === 'quizzes' || tabParam === 'posts' || tabParam === 'bookings') {
+        setActiveTab(tabParam);
+      }
+    }
+  }, []);
   const [notice, setNotice] = useState('');
 
   // Teacher's locked country
@@ -50,6 +59,10 @@ export default function TeacherDashboardPage() {
   const [demoTitle, setDemoTitle] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [teacherPhoto, setTeacherPhoto] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [teacherStages, setTeacherStages] = useState<StageType[]>([]);
+  const [teacherGrades, setTeacherGrades] = useState<number[]>([]);
 
   // Bookings & Direct Chat State
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
@@ -83,6 +96,11 @@ export default function TeacherDashboardPage() {
         setSessionPriceSAR(tData.teacher.sessionPriceSAR || 60);
         setSessionPriceEGP(tData.teacher.sessionPriceEGP || 180);
         setDemoVideos(tData.teacher.demoVideos || []);
+        setTeacherPhoto(tData.teacher.photoURL || profile?.photoURL || '');
+        setTeacherStages(Array.isArray(tData.teacher.stages) ? tData.teacher.stages : []);
+        setTeacherGrades(Array.isArray(tData.teacher.grades) ? tData.teacher.grades : []);
+      } else if (profile?.photoURL) {
+        setTeacherPhoto(profile.photoURL);
       }
       if (bData?.ok && Array.isArray(bData.bookings)) {
         setBookings(bData.bookings);
@@ -942,6 +960,53 @@ export default function TeacherDashboardPage() {
               )}
             </div>
 
+            {/* Profile Photo Upload */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4">
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white font-black text-2xl overflow-hidden shadow">
+                {teacherPhoto || profile?.photoURL ? (
+                  <img
+                    src={teacherPhoto || profile?.photoURL}
+                    alt={profile?.displayName || 'صورة المعلم'}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  (profile?.displayName || 'م').charAt(0)
+                )}
+              </div>
+              <div className="flex-1 space-y-1.5">
+                <p className="text-xs font-black text-slate-800 dark:text-white">
+                  الصورة الشخصية للمعلم
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  ارفع صورة واضحة تظهر للطلاب في بطاقة المعلم والملف الشخصي.
+                </p>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-700 hover:opacity-90 text-white px-3.5 py-2 text-xs font-bold">
+                  <span>{uploadingPhoto ? 'جاري رفع الصورة...' : 'رفع / تغيير الصورة الشخصية'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingPhoto}
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setUploadingPhoto(true);
+                      try {
+                        const uploaded = await uploadToCloudinary(file, 'alhadaf_avatars');
+                        setTeacherPhoto(uploaded.url);
+                        await updateUserProfile({ photoURL: uploaded.url });
+                        showNotice('تم رفع الصورة الشخصية بنجاح! اضغط حفظ لتأكيد نشرها.');
+                      } catch {
+                        showNotice('تعذر رفع الصورة، يرجى المحاولة بصورة أخرى.');
+                      } finally {
+                        setUploadingPhoto(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -981,10 +1046,102 @@ export default function TeacherDashboardPage() {
               </div>
             </div>
 
+            <div className="space-y-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  المراحل الدراسية التي تدرّسها:
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {stages.map((s) => {
+                    const active = teacherStages.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() =>
+                          setTeacherStages((prev) =>
+                            prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                          )
+                        }
+                        className={`rounded-xl px-3 py-1.5 text-xs font-bold border transition-all ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {s.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  الصفوف الدراسية التي تدرّسها:
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[1, 2, 3, 4, 5, 6].map((g) => {
+                    const active = teacherGrades.includes(g);
+                    const label = g === 1 ? 'الأول' : g === 2 ? 'الثاني' : g === 3 ? 'الثالث' : g === 4 ? 'الرابع' : g === 5 ? 'الخامس' : 'السادس';
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() =>
+                          setTeacherGrades((prev) =>
+                            prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g].sort((a, b) => a - b)
+                          )
+                        }
+                        className={`rounded-xl px-2.5 py-1.5 text-xs font-bold border transition-all ${
+                          active
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        الصف {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                المواد التي تدرّسها (افصل بينها بفاصلة):
+                المواد التي تدرّسها (اختر أو اكتب وافصل بينها بفاصلة):
               </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {Array.from(
+                  new Set(
+                    (teacherStages.length > 0 ? teacherStages : stages.map((s) => s.id)).flatMap((st) =>
+                      getSubjectsForCountry(teacherCountry, st, 1).map((sub) => sub.name)
+                    )
+                  )
+                ).map((subName) => {
+                  const currentList = subjectsText.split(/[،,]/).map((s) => s.trim()).filter(Boolean);
+                  const active = currentList.includes(subName);
+                  return (
+                    <button
+                      key={subName}
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? currentList.filter((s) => s !== subName)
+                          : [...currentList, subName];
+                        setSubjectsText(next.join('، '));
+                      }}
+                      className={`rounded-xl px-2.5 py-1 text-[11px] font-bold border transition-all ${
+                        active
+                          ? 'bg-primary-600 text-white border-primary-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {subName}
+                    </button>
+                  );
+                })}
+              </div>
               <input
                 type="text"
                 placeholder="مثال: الرياضيات، الفيزياء، القدرات الكمي"
@@ -1081,8 +1238,10 @@ export default function TeacherDashboardPage() {
                     body: JSON.stringify({
                       uid: profile.uid,
                       displayName: profile.displayName,
-                      photoURL: profile.photoURL,
+                      photoURL: teacherPhoto || profile.photoURL,
                       country: teacherCountry,
+                      stages: teacherStages,
+                      grades: teacherGrades,
                       bio,
                       subjects,
                       experienceYears,

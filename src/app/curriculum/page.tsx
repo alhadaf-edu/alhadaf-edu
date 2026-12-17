@@ -15,7 +15,8 @@ import { StageType, CountryCode } from '@/types';
 function CurriculumPageInner() {
   const searchParams = useSearchParams();
   const { lessons, selectedCountry } = useLessons();
-  const { profile } = useAuth();
+  const { profile, isStudent, isTeacher, isAdmin, isModerator } = useAuth();
+  const isRestrictedStudent = isStudent && !isTeacher && !isAdmin && !isModerator;
 
   const activeCountryCode: CountryCode = profile?.country || selectedCountry || 'sa';
   const countryInfo = ARAB_COUNTRIES.find(c => c.code === activeCountryCode) || ARAB_COUNTRIES[0];
@@ -25,15 +26,24 @@ function CurriculumPageInner() {
   const urlGrade = searchParams.get('grade') ? parseInt(searchParams.get('grade')!) : undefined;
   const urlSubject = searchParams.get('subject') || undefined;
 
-  const [currentStage, setCurrentStage] = useState<StageType>(urlStage);
-  const [currentGrade, setCurrentGrade] = useState<number | undefined>(urlGrade);
+  const [currentStage, setCurrentStage] = useState<StageType>(
+    isRestrictedStudent && profile?.stage ? profile.stage : urlStage
+  );
+  const [currentGrade, setCurrentGrade] = useState<number | undefined>(
+    isRestrictedStudent && profile?.gradeNumber ? profile.gradeNumber : urlGrade
+  );
   const [currentSubject, setCurrentSubject] = useState<string | undefined>(urlSubject);
 
   useEffect(() => {
+    if (isRestrictedStudent && profile?.stage) {
+      setCurrentStage(profile.stage);
+      if (profile.gradeNumber) setCurrentGrade(profile.gradeNumber);
+      return;
+    }
     if (!stages.some(s => s.id === currentStage)) {
       setCurrentStage(stages[0]?.id || 'middle');
     }
-  }, [activeCountryCode, stages, currentStage]);
+  }, [activeCountryCode, stages, currentStage, isRestrictedStudent, profile?.stage, profile?.gradeNumber]);
 
   const stageGrades = getGradesForCountry(activeCountryCode, currentStage);
   const stageSubjects = getSubjectsForCountry(activeCountryCode, currentStage, currentGrade);
@@ -76,26 +86,33 @@ function CurriculumPageInner() {
             {countryInfo.description}
           </p>
 
-          {/* Stage Switcher */}
-          <div className="mt-8 flex flex-wrap rounded-2xl bg-white/10 p-1.5 max-w-xl mx-auto backdrop-blur-md border border-white/15">
-            {stages.map((stage) => (
-              <button
-                key={stage.id}
-                onClick={() => {
-                  setCurrentStage(stage.id as StageType);
-                  setCurrentGrade(undefined);
-                  setCurrentSubject(undefined);
-                }}
-                className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-center transition-all min-w-[120px] ${
-                  currentStage === stage.id
-                    ? 'bg-gold-500 text-slate-950 shadow-md font-black'
-                    : 'text-slate-200 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                {stage.name}
-              </button>
-            ))}
-          </div>
+          {/* Stage Switcher (Hidden for students locked to their registered stage/grade) */}
+          {!isRestrictedStudent ? (
+            <div className="mt-8 flex flex-wrap rounded-2xl bg-white/10 p-1.5 max-w-xl mx-auto backdrop-blur-md border border-white/15">
+              {stages.map((stage) => (
+                <button
+                  key={stage.id}
+                  onClick={() => {
+                    setCurrentStage(stage.id as StageType);
+                    setCurrentGrade(undefined);
+                    setCurrentSubject(undefined);
+                  }}
+                  className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-center transition-all min-w-[120px] ${
+                    currentStage === stage.id
+                      ? 'bg-gold-500 text-slate-950 shadow-md font-black'
+                      : 'text-slate-200 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  {stage.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-2.5 text-xs sm:text-sm font-black text-gold-300 border border-white/20 backdrop-blur-md">
+              <span>{currentStageInfo?.name}</span>
+              {currentGrade && <span>— الصف {currentGrade}</span>}
+            </div>
+          )}
         </div>
       </div>
 
@@ -104,37 +121,39 @@ function CurriculumPageInner() {
         {/* Filters Bar: Grades and Subjects */}
         <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 shadow-sm mb-8 space-y-5">
           
-          {/* Grades Filter */}
-          <div>
-            <span className="text-xs font-bold text-slate-400 block mb-2.5">
-              1. اختر الصف الدراسي ({countryInfo.flag}):
-            </span>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => setCurrentGrade(undefined)}
-                className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
-                  !currentGrade
-                    ? 'bg-primary-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
-                }`}
-              >
-                كافة الصفوف
-              </button>
-              {stageGrades.map((g) => (
+          {/* Grades Filter (Hidden for students locked to their registered grade) */}
+          {!isRestrictedStudent && (
+            <div>
+              <span className="text-xs font-bold text-slate-400 block mb-2.5">
+                1. اختر الصف الدراسي ({countryInfo.flag}):
+              </span>
+              <div className="flex flex-wrap gap-2">
                 <button
-                  key={g.id}
-                  onClick={() => setCurrentGrade(g.gradeNumber)}
+                  onClick={() => setCurrentGrade(undefined)}
                   className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
-                    currentGrade === g.gradeNumber
+                    !currentGrade
                       ? 'bg-primary-600 text-white shadow-sm'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  {g.name}
+                  كافة الصفوف
                 </button>
-              ))}
+                {stageGrades.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setCurrentGrade(g.gradeNumber)}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                      currentGrade === g.gradeNumber
+                        ? 'bg-primary-600 text-white shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Subjects Filter */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800">

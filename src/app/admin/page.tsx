@@ -489,37 +489,42 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleDeleteUser = async (uid: string, name: string) => {
+  const handleDeleteUser = async (uid: string, name: string, email?: string) => {
     if (!confirm(`هل تريد حذف المستخدم "${name}" نهائياً؟ لا يمكن التراجع.`)) return;
     const updated = allUsers.filter(u => u.uid !== uid);
     saveAllUsers(updated);
     try { localStorage.removeItem(`alhadaf_user_${uid}`); } catch {}
 
-    if (db) {
-      try {
-        await deleteDoc(doc(db, 'users', uid));
-      } catch (err) {
-        console.warn('Firestore delete user error:', err);
-      }
-    }
+    let msg = `جاري حذف "${name}"...`;
+    setUserActionMsg(msg);
 
-    let msg = `تم حذف "${name}" من قاعدة البيانات.`;
+    // 1. Delete immediately from Firebase Authentication via Server Admin API (never wait on client Firestore!)
     try {
       const res = await fetch('/api/admin/delete-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           uid,
+          email: email || '',
           adminEmail: user?.email || profile?.email || '',
         }),
       });
       const data = await res.json();
-      if (data?.authDeleted) {
-        msg = `تم حذف "${name}" نهائياً من قاعدة البيانات ومن Firebase Authentication.`;
+      if (res.ok && data?.authDeleted) {
+        msg = `✅ تم حذف "${name}" نهائياً من الموقع ومن Firebase Authentication.`;
       } else if (data?.needsServiceAccount) {
-        msg = `تم حذف "${name}" من لوحة الإدارة. (ملاحظة: لحذفه من Firebase Authentication أيضاً أضف FIREBASE_SERVICE_ACCOUNT_JSON في Vercel).`;
+        msg = `⚠️ تم حذف "${name}" من لوحة الإدارة فقط (مفتاح الخدمة غير مضبوط).`;
+      } else {
+        msg = `⚠️ ${data?.error || 'تعذر حذف الحساب من Firebase Authentication.'}`;
       }
-    } catch {}
+    } catch {
+      msg = `⚠️ حدث خطأ في الاتصال أثناء حذف "${name}" من Firebase.`;
+    }
+
+    // 2. Best-effort non-blocking cleanup in client Firestore
+    if (db) {
+      deleteDoc(doc(db, 'users', uid)).catch(() => {});
+    }
 
     setUserActionMsg(msg);
     setTimeout(() => setUserActionMsg(''), 6000);
@@ -2073,7 +2078,7 @@ export default function AdminDashboardPage() {
 
                                   {/* Delete Button */}
                                   <button
-                                    onClick={() => handleDeleteUser(u.uid, u.displayName || u.email)}
+                                    onClick={() => handleDeleteUser(u.uid, u.displayName || u.email, u.email)}
                                     title="حذف المشترك نهائياً"
                                     className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-red-50 hover:text-red-600 text-slate-500 px-2 py-1.5 text-[11px] font-bold transition-all"
                                   >

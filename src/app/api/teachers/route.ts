@@ -41,9 +41,11 @@ export async function POST(req: NextRequest) {
     const profileData: TeacherProfileData = {
       uid,
       displayName: String(body?.displayName || 'معلم').trim(),
-      photoURL: body?.photoURL || undefined,
+      photoURL: body?.photoURL || existing[idx]?.photoURL || undefined,
       country: body?.country || 'sa',
       bio: String(body?.bio || '').trim(),
+      stages: Array.isArray(body?.stages) ? body.stages : existing[idx]?.stages || [],
+      grades: Array.isArray(body?.grades) ? body.grades : existing[idx]?.grades || [],
       subjects: Array.isArray(body?.subjects) ? body.subjects : [],
       experienceYears: Number(body?.experienceYears) || 1,
       sessionPriceSAR: Number(body?.sessionPriceSAR) || 50,

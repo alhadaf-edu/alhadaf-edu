@@ -307,6 +307,8 @@ export interface TeacherProfileData {
   photoURL?: string;
   country: CountryCode;
   bio: string;
+  stages?: StageType[];
+  grades?: number[];
   subjects: string[];
   experienceYears: number;
   sessionPriceSAR: number;

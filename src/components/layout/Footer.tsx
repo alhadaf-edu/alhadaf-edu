@@ -16,9 +16,12 @@ import {
   GraduationCap
 } from 'lucide-react';
 import IslamicPattern from './IslamicPattern';
+import { useAuth } from '@/context/AuthContext';
 
 export default function Footer() {
   const pathname = usePathname();
+  const { isStudent, isTeacher, isAdmin, isModerator } = useAuth();
+  const isRestrictedStudent = isStudent && !isTeacher && !isAdmin && !isModerator;
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
 
@@ -166,21 +169,25 @@ export default function Footer() {
               المراحل التعليمية
             </h4>
             <ul className="space-y-2.5 text-xs text-slate-400">
-              <li>
-                <Link href="/curriculum?stage=elementary" className="hover:text-gold-400 transition-colors">
-                  المرحلة الابتدائية (1 - 6)
-                </Link>
-              </li>
-              <li>
-                <Link href="/curriculum?stage=middle" className="hover:text-gold-400 transition-colors">
-                  المرحلة المتوسطة (1 - 3)
-                </Link>
-              </li>
-              <li>
-                <Link href="/curriculum?stage=secondary" className="hover:text-gold-400 transition-colors">
-                  المرحلة الثانوية (مسارات)
-                </Link>
-              </li>
+              {!isRestrictedStudent && (
+                <>
+                  <li>
+                    <Link href="/curriculum?stage=elementary" className="hover:text-gold-400 transition-colors">
+                      المرحلة الابتدائية (1 - 6)
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/curriculum?stage=middle" className="hover:text-gold-400 transition-colors">
+                      المرحلة المتوسطة (1 - 3)
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/curriculum?stage=secondary" className="hover:text-gold-400 transition-colors">
+                      المرحلة الثانوية (مسارات)
+                    </Link>
+                  </li>
+                </>
+              )}
               <li>
                 <Link href="/quizzes" className="hover:text-gold-400 transition-colors">
                   بنك الاختبارات والتحصيلي

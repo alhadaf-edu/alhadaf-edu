@@ -7,7 +7,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import IslamicPattern from '@/components/layout/IslamicPattern';
-import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
+import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
+import { auth } from '@/lib/firebase';
 import { CountryCode, StageType, TelegramUser } from '@/types';
 import {
   User,
@@ -45,6 +46,10 @@ function RegisterPageContent() {
   const [country, setCountry] = useState<CountryCode>('sa');
   const [stage, setStage] = useState<StageType>('middle');
   const [gradeNumber, setGradeNumber] = useState<number>(1);
+  const [teacherStages, setTeacherStages] = useState<StageType[]>(['middle']);
+  const [teacherGrades, setTeacherGrades] = useState<number[]>([1]);
+  const [teacherSubjects, setTeacherSubjects] = useState<string[]>([]);
+  const [customSubjectInput, setCustomSubjectInput] = useState('');
 
   // Telegram Bot Phone Verification State
   const [verifiedTgUser, setVerifiedTgUser] = useState<TelegramUser | null>(null);
@@ -174,6 +179,21 @@ function RegisterPageContent() {
       return;
     }
 
+    if (accountType === 'teacher') {
+      if (teacherStages.length === 0) {
+        setError('يرجى اختيار مرحلة دراسية واحدة على الأقل.');
+        return;
+      }
+      if (teacherGrades.length === 0) {
+        setError('يرجى اختيار صف دراسي واحد على الأقل.');
+        return;
+      }
+      if (teacherSubjects.length === 0) {
+        setError('يرجى اختيار أو إضافة مادة دراسية واحدة على الأقل.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       await registerWithTelegramPhone({
@@ -184,11 +204,32 @@ function RegisterPageContent() {
         telegramUser: verifiedTgUser,
         accountType,
         country,
-        stage,
-        gradeNumber,
+        stage: accountType === 'teacher' ? (teacherStages[0] || stage) : stage,
+        gradeNumber: accountType === 'teacher' ? (teacherGrades[0] || gradeNumber) : gradeNumber,
       });
+
+      if (accountType === 'teacher') {
+        const uid = auth?.currentUser?.uid;
+        if (uid) {
+          await fetch('/api/teachers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              uid,
+              displayName: name.trim(),
+              photoURL: verifiedTgUser.photo_url || '',
+              country,
+              stages: teacherStages,
+              grades: teacherGrades,
+              subjects: teacherSubjects,
+              telegramId: verifiedTgUser.id,
+            }),
+          }).catch(() => {});
+        }
+      }
+
       setSelectedCountry(country);
-      router.replace(accountType === 'teacher' ? '/teacher' : '/curriculum');
+      router.replace(accountType === 'teacher' ? '/teacher?tab=profile' : '/curriculum');
     } catch (err: any) {
       console.error('Registration error:', err);
       if (err.code === 'auth/email-already-in-use') {
@@ -391,38 +432,189 @@ function RegisterPageContent() {
               </select>
             </div>
 
-            {/* 5. Stage & Grade */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  المرحلة الدراسية:
-                </label>
-                <select
-                  value={stage}
-                  onChange={(e) => { setStage(e.target.value as StageType); setGradeNumber(1); }}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 px-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
-                >
-                  {stages.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
+            {/* 5. Stage & Grade (Student single-select vs Teacher multi-select) */}
+            {accountType === 'student' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    المرحلة الدراسية:
+                  </label>
+                  <select
+                    value={stage}
+                    onChange={(e) => { setStage(e.target.value as StageType); setGradeNumber(1); }}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 px-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+                  >
+                    {stages.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  الصف الدراسي:
-                </label>
-                <select
-                  value={gradeNumber}
-                  onChange={(e) => setGradeNumber(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 px-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
-                >
-                  {Array.from({ length: stages.find(s => s.id === stage)?.gradesCount || 3 }, (_, i) => i + 1).map((g) => (
-                    <option key={g} value={g}>الصف {g === 1 ? 'الأول' : g === 2 ? 'الثاني' : g === 3 ? 'الثالث' : g === 4 ? 'الرابع' : g === 5 ? 'الخامس' : 'السادس'}</option>
-                  ))}
-                </select>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الصف الدراسي:
+                  </label>
+                  <select
+                    value={gradeNumber}
+                    onChange={(e) => setGradeNumber(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 px-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+                  >
+                    {Array.from({ length: stages.find(s => s.id === stage)?.gradesCount || 3 }, (_, i) => i + 1).map((g) => (
+                      <option key={g} value={g}>الصف {g === 1 ? 'الأول' : g === 2 ? 'الثاني' : g === 3 ? 'الثالث' : g === 4 ? 'الرابع' : g === 5 ? 'الخامس' : 'السادس'}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    المراحل الدراسية التي تدرسها (اختر مرحلة أو أكثر):
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {stages.map((s) => {
+                      const active = teacherStages.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() =>
+                            setTeacherStages((prev) =>
+                              prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                            )
+                          }
+                          className={`rounded-xl px-3 py-1.5 text-xs font-bold border transition-all ${
+                            active
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {s.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    الصفوف الدراسية التي تدرسها (اختر صفاً أو أكثر):
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 5, 6].map((g) => {
+                      const active = teacherGrades.includes(g);
+                      const label = g === 1 ? 'الأول' : g === 2 ? 'الثاني' : g === 3 ? 'الثالث' : g === 4 ? 'الرابع' : g === 5 ? 'الخامس' : 'السادس';
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() =>
+                            setTeacherGrades((prev) =>
+                              prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g].sort((a, b) => a - b)
+                            )
+                          }
+                          className={`rounded-xl px-2.5 py-1.5 text-xs font-bold border transition-all ${
+                            active
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          الصف {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    المواد الدراسية التي تدرسها:
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {Array.from(
+                      new Set(
+                        (teacherStages.length > 0 ? teacherStages : stages.map((s) => s.id)).flatMap((st) =>
+                          getSubjectsForCountry(country, st, 1).map((sub) => sub.name)
+                        )
+                      )
+                    ).map((subName) => {
+                      const active = teacherSubjects.includes(subName);
+                      return (
+                        <button
+                          key={subName}
+                          type="button"
+                          onClick={() =>
+                            setTeacherSubjects((prev) =>
+                              prev.includes(subName) ? prev.filter((x) => x !== subName) : [...prev, subName]
+                            )
+                          }
+                          className={`rounded-xl px-2.5 py-1 text-[11px] font-bold border transition-all ${
+                            active
+                              ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {subName}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={customSubjectInput}
+                      onChange={(e) => setCustomSubjectInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const val = customSubjectInput.trim();
+                          if (val && !teacherSubjects.includes(val)) {
+                            setTeacherSubjects((prev) => [...prev, val]);
+                          }
+                          setCustomSubjectInput('');
+                        }
+                      }}
+                      placeholder="أضف مادة أخرى (مثال: قدرات / تحصيل)..."
+                      className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 px-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = customSubjectInput.trim();
+                        if (val && !teacherSubjects.includes(val)) {
+                          setTeacherSubjects((prev) => [...prev, val]);
+                        }
+                        setCustomSubjectInput('');
+                      }}
+                      className="rounded-xl bg-slate-900 dark:bg-slate-700 text-white px-3 py-2 text-xs font-bold hover:opacity-90"
+                    >
+                      إضافة
+                    </button>
+                  </div>
+
+                  {teacherSubjects.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {teacherSubjects.map((sub) => (
+                        <span
+                          key={sub}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 px-2 py-0.5 text-[11px] font-bold"
+                        >
+                          {sub}
+                          <button
+                            type="button"
+                            onClick={() => setTeacherSubjects((prev) => prev.filter((x) => x !== sub))}
+                            className="hover:text-rose-500 font-black"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* 6. Email (Optional) */}
             <div>
