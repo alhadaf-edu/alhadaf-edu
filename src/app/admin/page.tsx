@@ -310,8 +310,6 @@ export default function AdminDashboardPage() {
     const updated = allUsers.filter(u => u.uid !== uid);
     saveAllUsers(updated);
     try { localStorage.removeItem(`alhadaf_user_${uid}`); } catch {}
-    setUserActionMsg(`تم حذف المستخدم "${name}"`);
-    setTimeout(() => setUserActionMsg(''), 4000);
 
     if (db) {
       try {
@@ -320,6 +318,27 @@ export default function AdminDashboardPage() {
         console.warn('Firestore delete user error:', err);
       }
     }
+
+    let msg = `تم حذف "${name}" من قاعدة البيانات.`;
+    try {
+      const res = await fetch('/api/admin/delete-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid,
+          adminEmail: user?.email || profile?.email || '',
+        }),
+      });
+      const data = await res.json();
+      if (data?.authDeleted) {
+        msg = `تم حذف "${name}" نهائياً من قاعدة البيانات ومن Firebase Authentication.`;
+      } else if (data?.needsServiceAccount) {
+        msg = `تم حذف "${name}" من لوحة الإدارة. (ملاحظة: لحذفه من Firebase Authentication أيضاً أضف FIREBASE_SERVICE_ACCOUNT_JSON في Vercel).`;
+      }
+    } catch {}
+
+    setUserActionMsg(msg);
+    setTimeout(() => setUserActionMsg(''), 6000);
   };
 
   const filteredUsers = allUsers.filter(u => {
