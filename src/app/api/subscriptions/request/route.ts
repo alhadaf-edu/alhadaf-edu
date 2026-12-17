@@ -8,7 +8,7 @@ import {
 
 const BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot').replace(/^@/, '');
 
-type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'instapay';
+type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'wepay' | 'instapay';
 
 function getProtectedPaymentDetails(method: PaymentMethodKey) {
   switch (method) {
@@ -31,6 +31,13 @@ function getProtectedPaymentDetails(method: PaymentMethodKey) {
         methodLabel: 'فودافون كاش (مصر)',
         accountLabel: 'رقم فودافون كاش',
         accountValue: process.env.VODAFONE_CASH_NUMBER || '',
+        accountHolder: process.env.PAYMENT_ACCOUNT_NAME || 'منصة الهَدَّاف التعليمية',
+      };
+    case 'wepay':
+      return {
+        methodLabel: 'WE Pay — وي باي (مصر)',
+        accountLabel: 'رقم محفظة WE Pay',
+        accountValue: process.env.WEPAY_NUMBER || '',
         accountHolder: process.env.PAYMENT_ACCOUNT_NAME || 'منصة الهَدَّاف التعليمية',
       };
     case 'instapay':

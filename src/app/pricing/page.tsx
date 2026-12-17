@@ -20,7 +20,7 @@ import {
   Lock,
 } from 'lucide-react';
 
-type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'instapay';
+type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'wepay' | 'instapay';
 
 interface PaymentResponse {
   requestId: string;
@@ -488,6 +488,7 @@ export default function PricingPage() {
                     <option value="stcpay">STC Pay (السعودية)</option>
                     <option value="bank_sa">تحويل بنكي — آيبان (السعودية)</option>
                     <option value="vodafone_cash">فودافون كاش (مصر)</option>
+                    <option value="wepay">WE Pay — وي باي (مصر)</option>
                     <option value="instapay">إنستاباي InstaPay (مصر)</option>
                   </select>
                 </div>
