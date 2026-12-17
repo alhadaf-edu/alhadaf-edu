@@ -3,8 +3,51 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { TelegramUser } from '@/types';
 import { signTelegramLoginToken } from '@/lib/telegramAuth';
+import { SUBSCRIPTION_PLANS } from '@/lib/subscriptions';
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function sendTelegramMessage(
+  botToken: string,
+  chatId: number | string,
+  text: string,
+  replyMarkup?: Record<string, unknown>
+) {
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+  };
+  if (replyMarkup) {
+    payload.reply_markup = replyMarkup;
+  }
+
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    // Fallback without parse_mode so message always delivers
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: text.replace(/<[^>]+>/g, ''),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+    });
+  }
+}
 
 async function fetchTelegramPhotoUrl(userId: number, botToken: string): Promise<string | undefined> {
   try {
@@ -30,6 +73,22 @@ async function fetchTelegramPhotoUrl(userId: number, botToken: string): Promise<
   }
 }
 
+function buildPlansMessage(): string {
+  const lines = [
+    '👑 <b>باقات واشتراكات منصة الهَدَّاف التعليمية</b>',
+    '',
+    ...SUBSCRIPTION_PLANS.map((p) =>
+      p.priceSAR === 0
+        ? `• <b>${escapeHtml(p.name)}</b>: مجاناً`
+        : `• <b>${escapeHtml(p.name)}</b>: ${p.priceSAR} ر.س / ${p.priceEGP} ج.م (${escapeHtml(p.periodLabel)})`
+    ),
+    '',
+    '💳 <b>للاشتراك واستلام كود التفعيل:</b>',
+    'حوّل قيمة الباقة عبر STC Pay / فودافون كاش / إنستاباي، ثم أرسل <b>صورة الإيصال</b> هنا مباشرة في البوت، وسنراجعها ونرسل لك كود التفعيل!',
+  ];
+  return lines.join('\n');
+}
+
 export async function POST(req: NextRequest) {
   try {
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -38,6 +97,36 @@ export async function POST(req: NextRequest) {
     }
 
     const update = await req.json();
+
+    // 1. Handle inline button callbacks
+    if (update?.callback_query) {
+      const cb = update.callback_query;
+      const chatId = cb.message?.chat?.id;
+      const data = String(cb.data || '');
+
+      await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callback_query_id: cb.id }),
+      }).catch(() => {});
+
+      if (chatId && data === 'plans') {
+        await sendTelegramMessage(botToken, chatId, buildPlansMessage(), {
+          inline_keyboard: [
+            [{ text: '🌐 فتح صفحة الباقات وتفعيل الكود', url: `${SITE_URL}/pricing` }],
+          ],
+        });
+      } else if (chatId && data === 'support') {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          '💬 <b>الدعم الفني لمنصة الهَدَّاف</b>\n\nيمكنك إرسال استفسارك أو صورة إيصال الدفع هنا مباشرة، أو التواصل عبر البريد: alhadaafpro@gmail.com'
+        );
+      }
+
+      return NextResponse.json({ ok: true });
+    }
+
     const message = update?.message;
     if (!message || !message.from || !message.chat) {
       return NextResponse.json({ ok: true });
@@ -47,20 +136,16 @@ export async function POST(req: NextRequest) {
     const chatId = message.chat.id;
     const text: string = (message.text || '').trim();
 
-    // 1. Handle shared contact (phone verification)
+    // 2. Handle shared contact (phone verification)
     if (message.contact) {
       const contact = message.contact;
 
-      // Ensure the user shared their own Telegram phone number
       if (contact.user_id && contact.user_id !== from.id) {
-        await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: chatId,
-            text: '⚠️ يرجى مشاركة رقم هاتفك الشخصي المسجل على هذا الحساب باستخدام الزر أدناه.',
-          }),
-        });
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          '⚠️ يرجى مشاركة رقم هاتفك الشخصي المسجل على هذا الحساب باستخدام الزر بالأسفل.'
+        );
         return NextResponse.json({ ok: true });
       }
 
@@ -100,45 +185,93 @@ export async function POST(req: NextRequest) {
 
       const token = signTelegramLoginToken(tgUser, botToken);
       const registerUrl = `${SITE_URL}/auth/register?tg_token=${encodeURIComponent(token)}`;
-      const fullName = `${tgUser.first_name} ${tgUser.last_name || ''}`.trim();
+      const fullName = escapeHtml(`${tgUser.first_name} ${tgUser.last_name || ''}`.trim());
 
-      // Remove custom keyboard first
-      await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: `✅ تم التحقق من رقم هاتفك (${normalizedPhone}) وحسابك (${fullName}) بنجاح!\n\nيمكنك الآن العودة لصفحة التسجيل لإدخال كلمة المرور وإكمال إنشاء حسابك، أو اضغط الزر بالأسفل:`,
-          reply_markup: {
-            remove_keyboard: true,
-          },
-        }),
-      });
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `✅ <b>تم التحقق من رقم هاتفك وحسابك بنجاح!</b>\n\n👤 الاسم: <b>${fullName}</b>\n📱 الهاتف: <code>${escapeHtml(normalizedPhone)}</code>\n\nارجع الآن لصفحة التسجيل لإدخال كلمة المرور وإكمال إنشاء حسابك، أو اضغط الزر بالأسفل:`,
+        { remove_keyboard: true }
+      );
 
-      // Send inline URL button to return to registration page
-      await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: 'اضغط هنا للانتقال مباشرة إلى صفحة إكمال التسجيل 👇',
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: '✅ إكمال إنشاء الحساب في الموقع',
-                  url: registerUrl,
-                },
-              ],
-            ],
-          },
-        }),
-      });
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        'اضغط هنا لإكمال إنشاء الحساب في الموقع 👇',
+        {
+          inline_keyboard: [
+            [{ text: '✅ إكمال إنشاء الحساب في الموقع', url: registerUrl }],
+            [{ text: '👑 عرض باقات الاشتراك', callback_data: 'plans' }],
+          ],
+        }
+      );
 
       return NextResponse.json({ ok: true });
     }
 
-    // 2. Handle /start (with optional verify_<sessionId> or login_<sessionId>)
+    // 3. Handle payment receipt photo / document
+    if (message.photo || message.document) {
+      if (db) {
+        try {
+          const receiptId = `receipt_${from.id}_${Date.now()}`;
+          await setDoc(doc(db, 'subscription_requests', receiptId), {
+            id: receiptId,
+            telegramId: from.id,
+            telegramUsername: from.username || null,
+            userName: `${from.first_name || ''} ${from.last_name || ''}`.trim(),
+            chatId,
+            caption: message.caption || '',
+            status: 'pending_review',
+            createdAt: new Date().toISOString(),
+          });
+        } catch {}
+      }
+
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        '✅ <b>تم استلام الإيصال بنجاح!</b>\nسيتم مراجعته من قِبل الإدارة وإرسال كود التفعيل لك هنا في أقرب وقت.',
+        {
+          inline_keyboard: [
+            [{ text: '🌐 صفحة تفعيل الكود', url: `${SITE_URL}/pricing` }],
+          ],
+        }
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // 4. Handle /plans or "باقات الاشتراك"
+    if (text === '/plans' || text.includes('الباقات') || text.startsWith('/start sub_')) {
+      await sendTelegramMessage(botToken, chatId, buildPlansMessage(), {
+        inline_keyboard: [
+          [{ text: '🌐 فتح صفحة الباقات وتفعيل الكود', url: `${SITE_URL}/pricing` }],
+        ],
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // 5. Handle /help
+    if (text === '/help' || text.includes('مساعدة')) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        [
+          'ℹ️ <b>دليل استخدام بوت منصة الهَدَّاف</b>',
+          '',
+          '• /verify — التحقق من رقم هاتفك لإنشاء حساب على المنصة',
+          '• /plans — عرض باقات الاشتراك وأسعارها',
+          '• أرسل صورة إيصال الدفع هنا لطلب كود التفعيل',
+        ].join('\n'),
+        {
+          inline_keyboard: [
+            [{ text: '🌐 زيارة منصة الهَدَّاف', url: SITE_URL }],
+          ],
+        }
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // 6. Handle /start (with optional verify_<sessionId> or login_<sessionId>) or /verify or any text
     let sessionId: string | null = null;
     if (text.startsWith('/start')) {
       const parts = text.split(/\s+/);
@@ -159,28 +292,28 @@ export async function POST(req: NextRequest) {
       } catch {}
     }
 
-    const firstName = (from.first_name || 'بك').replace(/[*_`[\]]/g, '');
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: `أهلاً يا *${firstName}* في بوت *منصة الهَدَّاف التعليمية* 🎓\n\nلإتمام التحقق من رقم هاتفك وحسابك على تيليجرام، اضغط على زر *«📱 مشاركة رقم هاتفي للتحقق»* بالأسفل:`,
-        parse_mode: 'Markdown',
-        reply_markup: {
-          keyboard: [
-            [
-              {
-                text: '📱 مشاركة رقم هاتفي للتحقق',
-                request_contact: true,
-              },
-            ],
+    const firstName = escapeHtml(from.first_name || 'بك');
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      `أهلاً بك يا <b>${firstName}</b> في بوت <b>منصة الهَدَّاف التعليمية</b> 🎓\n\nلإتمام التحقق من رقم هاتفك وإنشاء حسابك، اضغط على زر <b>«📱 مشاركة رقم هاتفي للتحقق»</b> بالأسفل:\n\n<i>(ملاحظة: زر مشاركة رقم الهاتف يعمل من تطبيق تيليجرام على الجوال أو الكمبيوتر)</i>`,
+      {
+        keyboard: [
+          [
+            {
+              text: '📱 مشاركة رقم هاتفي للتحقق',
+              request_contact: true,
+            },
           ],
-          resize_keyboard: true,
-          one_time_keyboard: true,
-        },
-      }),
-    });
+          [
+            { text: '👑 باقات الاشتراك' },
+            { text: 'ℹ️ مساعدة' },
+          ],
+        ],
+        resize_keyboard: true,
+        one_time_keyboard: false,
+      }
+    );
 
     return NextResponse.json({ ok: true });
   } catch (err) {
