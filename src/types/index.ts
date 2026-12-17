@@ -315,6 +315,8 @@ export interface TeacherProfileData {
   experienceYears: number;
   sessionPriceSAR: number;
   sessionPriceEGP: number;
+  teacherPayoutSAR?: number;
+  teacherPayoutEGP?: number;
   demoVideos: TeacherDemoVideo[];
   telegramId?: number;
   payoutMethod?: TeacherPayoutMethod;
@@ -361,6 +363,8 @@ export interface BookingRequest {
   meetingUrl?: string;
   priceSAR: number;
   priceEGP: number;
+  teacherPayoutSAR?: number;
+  teacherPayoutEGP?: number;
   paymentMethod?: string;
   createdAt: string;
   updatedAt: string;

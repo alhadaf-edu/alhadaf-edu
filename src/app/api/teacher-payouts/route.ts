@@ -18,8 +18,14 @@ function summarizeTeacher(
   const paidBookings = bookings.filter(
     (b) => b.teacherUid === teacher.uid && b.status === 'active_paid'
   );
-  const totalEarnedSAR = paidBookings.reduce((sum, b) => sum + (Number(b.priceSAR) || 0), 0);
-  const totalEarnedEGP = paidBookings.reduce((sum, b) => sum + (Number(b.priceEGP) || 0), 0);
+  const totalEarnedSAR = paidBookings.reduce(
+    (sum, b) => sum + (Number(b.teacherPayoutSAR ?? b.priceSAR) || 0),
+    0
+  );
+  const totalEarnedEGP = paidBookings.reduce(
+    (sum, b) => sum + (Number(b.teacherPayoutEGP ?? b.priceEGP) || 0),
+    0
+  );
 
   const teacherPayouts = payouts.filter((p) => p.teacherUid === teacher.uid);
   const totalPaidSAR = teacherPayouts.reduce((sum, p) => sum + (Number(p.amountSAR) || 0), 0);
@@ -29,6 +35,10 @@ function summarizeTeacher(
     uid: teacher.uid,
     displayName: teacher.displayName,
     country: teacher.country,
+    sessionPriceSAR: teacher.sessionPriceSAR || 50,
+    sessionPriceEGP: teacher.sessionPriceEGP || 150,
+    teacherPayoutSAR: teacher.teacherPayoutSAR ?? teacher.sessionPriceSAR ?? 50,
+    teacherPayoutEGP: teacher.teacherPayoutEGP ?? teacher.sessionPriceEGP ?? 150,
     payoutMethod: teacher.payoutMethod || '',
     payoutAccount: teacher.payoutAccount || '',
     payoutHolderName: teacher.payoutHolderName || '',

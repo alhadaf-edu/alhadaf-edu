@@ -70,6 +70,8 @@ export async function POST(req: NextRequest) {
       status: 'pending_teacher',
       priceSAR: Number(body?.priceSAR || teacher?.sessionPriceSAR || 50),
       priceEGP: Number(body?.priceEGP || teacher?.sessionPriceEGP || 150),
+      teacherPayoutSAR: Number(teacher?.teacherPayoutSAR ?? teacher?.sessionPriceSAR ?? body?.priceSAR ?? 50),
+      teacherPayoutEGP: Number(teacher?.teacherPayoutEGP ?? teacher?.sessionPriceEGP ?? body?.priceEGP ?? 150),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -77,13 +79,13 @@ export async function POST(req: NextRequest) {
     const existing = await readJsonStore<BookingRequest[]>(BOOKINGS_KEY, []);
     await writeJsonStore(BOOKINGS_KEY, [newBooking, ...existing]);
 
-    // Notify Teacher in-app + Telegram
+    // Notify Teacher in-app + Telegram with exact admin-approved teacher payout
     await sendPlatformAndTelegramNotification({
       userId: teacherUid,
       telegramId: teacher?.telegramId,
       title: 'طلب حصة جديد من طالب 🎓',
-      body: `طلب الطالب <b>${newBooking.studentName}</b> حجز حصة في مادة <b>${newBooking.subject}</b>.\nافتح لوحة المعلم للموافقة وتحديد الموعد.`,
-      link: '/teacher',
+      body: `طلب الطالب <b>${newBooking.studentName}</b> حجز حصة في مادة <b>${newBooking.subject}</b>.\n💰 <b>أجرك المعتمد عن هذه الحصة:</b> ${newBooking.teacherPayoutSAR} ر.س / ${newBooking.teacherPayoutEGP} ج.م\nافتح لوحة المعلم للموافقة وتحديد الموعد إذا ناسبك الأجر.`,
+      link: '/teacher?tab=bookings',
     });
 
     return NextResponse.json({ ok: true, booking: newBooking });

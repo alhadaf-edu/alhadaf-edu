@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
+import { ADMIN_EMAIL } from '@/lib/firebaseAdmin';
 import { TeacherProfileData } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -48,8 +49,16 @@ export async function POST(req: NextRequest) {
       grades: Array.isArray(body?.grades) ? body.grades : existing[idx]?.grades || [],
       subjects: Array.isArray(body?.subjects) ? body.subjects : [],
       experienceYears: Number(body?.experienceYears) || 1,
-      sessionPriceSAR: Number(body?.sessionPriceSAR) || 50,
-      sessionPriceEGP: Number(body?.sessionPriceEGP) || 150,
+      sessionPriceSAR: Number(body?.sessionPriceSAR) || existing[idx]?.sessionPriceSAR || 50,
+      sessionPriceEGP: Number(body?.sessionPriceEGP) || existing[idx]?.sessionPriceEGP || 150,
+      teacherPayoutSAR:
+        body?.teacherPayoutSAR !== undefined
+          ? Number(body.teacherPayoutSAR)
+          : existing[idx]?.teacherPayoutSAR ?? (Number(body?.sessionPriceSAR) || existing[idx]?.sessionPriceSAR || 50),
+      teacherPayoutEGP:
+        body?.teacherPayoutEGP !== undefined
+          ? Number(body.teacherPayoutEGP)
+          : existing[idx]?.teacherPayoutEGP ?? (Number(body?.sessionPriceEGP) || existing[idx]?.sessionPriceEGP || 150),
       demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : existing[idx]?.demoVideos || [],
       telegramId: body?.telegramId ? Number(body.telegramId) : existing[idx]?.telegramId,
       payoutMethod: body?.payoutMethod || existing[idx]?.payoutMethod,
@@ -74,5 +83,41 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, teacher: profileData });
   } catch {
     return NextResponse.json({ ok: false, error: 'حدث خطأ أثناء حفظ البيانات.' }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const adminEmail = String(body?.adminEmail || '').trim().toLowerCase();
+    if (adminEmail !== ADMIN_EMAIL) {
+      return NextResponse.json({ ok: false, error: 'غير مصرح لك.' }, { status: 403 });
+    }
+
+    const uid = String(body?.uid || '').trim();
+    if (!uid) {
+      return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
+    }
+
+    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const idx = existing.findIndex((t) => t.uid === uid);
+    if (idx === -1) {
+      return NextResponse.json({ ok: false, error: 'المعلم غير موجود.' }, { status: 404 });
+    }
+
+    const updated: TeacherProfileData = {
+      ...existing[idx],
+      sessionPriceSAR: Number(body?.sessionPriceSAR ?? existing[idx].sessionPriceSAR) || 50,
+      sessionPriceEGP: Number(body?.sessionPriceEGP ?? existing[idx].sessionPriceEGP) || 150,
+      teacherPayoutSAR: Number(body?.teacherPayoutSAR ?? existing[idx].teacherPayoutSAR ?? existing[idx].sessionPriceSAR) || 40,
+      teacherPayoutEGP: Number(body?.teacherPayoutEGP ?? existing[idx].teacherPayoutEGP ?? existing[idx].sessionPriceEGP) || 120,
+      updatedAt: new Date().toISOString(),
+    };
+
+    existing[idx] = updated;
+    await writeJsonStore(TEACHERS_KEY, existing);
+    return NextResponse.json({ ok: true, teacher: updated });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'تعذر تحديث الأسعار.' }, { status: 500 });
   }
 }
