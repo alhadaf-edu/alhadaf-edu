@@ -12,30 +12,38 @@ export async function GET() {
   }
 
   const webhookUrl = `${SITE_URL}/api/telegram/webhook`;
-  const res = await fetch(
-    `https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(webhookUrl)}`
-  );
-  const data = await res.json();
 
-  // Register bot menu commands (/start, /verify, /plans, /help)
-  const commandsRes = await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      commands: [
-        { command: 'start', description: 'بدء التحقق من الحساب والقائمة الرئيسية' },
-        { command: 'verify', description: 'تأكيد رقم الهاتف لإنشاء الحساب' },
-        { command: 'plans', description: 'عرض باقات الاشتراك والأسعار' },
-        { command: 'help', description: 'مساعدة ودعم المنصة' },
-      ],
+  const [meRes, setRes, infoRes, cmdRes] = await Promise.all([
+    fetch(`https://api.telegram.org/bot${botToken}/getMe`),
+    fetch(`https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(webhookUrl)}`),
+    fetch(`https://api.telegram.org/bot${botToken}/getWebhookInfo`),
+    fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { command: 'start', description: 'بدء التحقق من الحساب والقائمة الرئيسية' },
+          { command: 'verify', description: 'تأكيد رقم الهاتف لإنشاء الحساب' },
+          { command: 'plans', description: 'عرض باقات الاشتراك والأسعار' },
+          { command: 'help', description: 'مساعدة ودعم المنصة' },
+        ],
+      }),
     }),
-  });
-  const commandsData = await commandsRes.json();
+  ]);
+
+  const [meData, setData, infoData, cmdData] = await Promise.all([
+    meRes.json(),
+    setRes.json(),
+    infoRes.json(),
+    cmdRes.json(),
+  ]);
 
   return NextResponse.json({
-    ok: Boolean(data?.ok),
+    ok: Boolean(setData?.ok),
     webhookUrl,
-    telegramResponse: data,
-    commandsResponse: commandsData,
+    bot: meData?.result ? { id: meData.result.id, username: meData.result.username, first_name: meData.result.first_name } : meData,
+    webhookInfo: infoData?.result || infoData,
+    telegramResponse: setData,
+    commandsResponse: cmdData,
   });
 }
