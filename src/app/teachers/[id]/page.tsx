@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
+import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { BookingRequest, DirectMessage, TeacherPost, TeacherProfileData } from '@/types';
 import {
   Award,
@@ -84,6 +84,21 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   useEffect(() => {
     loadTeacherAndBooking();
   }, [loadTeacherAndBooking]);
+
+  const studentSubjects = profile?.country
+    ? getSubjectsForCountry(profile.country, profile.stage, profile.gradeNumber).map((s) => s.name)
+    : [];
+  const bookingSubjectOptions = Array.from(
+    new Set([...studentSubjects, ...(teacher?.subjects || [])])
+  );
+  const finalSubjectOptions =
+    bookingSubjectOptions.length > 0 ? bookingSubjectOptions : ['شرح المنهج الكامل'];
+
+  useEffect(() => {
+    if (finalSubjectOptions.length > 0 && (!selectedSubject || !finalSubjectOptions.includes(selectedSubject))) {
+      setSelectedSubject(finalSubjectOptions[0]);
+    }
+  }, [profile?.country, profile?.stage, profile?.gradeNumber, teacher?.uid]);
 
   useEffect(() => {
     if (!myBooking || myBooking.status !== 'active_paid') return;
@@ -636,7 +651,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                       required
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
                     >
-                      {(teacher.subjects?.length > 0 ? teacher.subjects : ['شرح المنهج الكامل']).map((sub, i) => (
+                      {finalSubjectOptions.map((sub, i) => (
                         <option key={i} value={sub}>{sub}</option>
                       ))}
                     </select>

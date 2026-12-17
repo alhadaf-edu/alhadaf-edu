@@ -189,23 +189,26 @@ export async function PATCH(req: NextRequest) {
       const formattedDate = updated.scheduledAt
         ? new Date(updated.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })
         : 'تم التنسيق مع المعلم';
+      const meetingLine = updated.meetingUrl ? `\n🔗 رابط الحصة: ${updated.meetingUrl}` : '';
+      const noteLine = updated.teacherNote ? `\n📝 ملاحظة المعلم: ${updated.teacherNote}` : '';
+      const priceLine = `\n💰 قيمة الحصة: ${updated.priceSAR} ر.س / ${updated.priceEGP} ج.م`;
 
       // Notify Student
       await sendPlatformAndTelegramNotification({
         userId: current.studentUid,
         telegramId: current.studentTelegramId,
         title: 'تم تأكيد دفعك وتفعيل الحصة بنجاح 🎉',
-        body: `تم تأكيد اشتراكك في الحصة مع المعلم <b>${current.teacherName}</b> (${current.subject}).\n📅 موعد الحصة: <b>${formattedDate}</b>\n💬 يمكنك الآن مراسلة المعلم مباشرة من البريد الداخلي أو صفحة المعلم.`,
-        link: '/inbox',
+        body: `تم تأكيد اشتراكك وتفعيل الحصة مع المعلم <b>${current.teacherName}</b>.\n📚 المادة: <b>${current.subject}</b>${priceLine}\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}${noteLine}\n💬 يمكنك الآن مراسلة المعلم مباشرة من البريد الداخلي أو صفحة المعلم.`,
+        link: `/teachers/${current.teacherUid}`,
       });
 
       // Notify Teacher
       await sendPlatformAndTelegramNotification({
         userId: current.teacherUid,
         telegramId: teacher?.telegramId,
-        title: 'تم تأكيد دفع الطالب للحصة 💳',
-        body: `أتمّ الطالب <b>${current.studentName}</b> الدفع لحصة <b>${current.subject}</b>.\n📅 الموعد: <b>${formattedDate}</b>\nيمكنك التواصل معه الآن عبر لوحة المعلم.`,
-        link: '/teacher',
+        title: 'تم تأكيد دفع الطالب وتفعيل الحصة 💳',
+        body: `أتمّ الطالب <b>${current.studentName}</b> الدفع وتم اعتماد الحصة من المشرفين.\n📚 المادة: <b>${current.subject}</b>${priceLine}\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}\n💬 يمكنك التواصل مع الطالب الآن عبر لوحة المعلم.`,
+        link: '/teacher?tab=bookings',
       });
 
       return NextResponse.json({ ok: true, booking: updated });

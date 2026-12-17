@@ -6,7 +6,8 @@ import {
 } from '@/lib/firebaseAdmin';
 import { generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
-import { ActivationCode, SubscriptionInfo, SubscriptionPlanId } from '@/types';
+import { sendPlatformAndTelegramNotification } from '@/lib/notify';
+import { ActivationCode, BookingRequest, SubscriptionInfo, SubscriptionPlanId, TeacherProfileData } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -131,40 +132,65 @@ export async function POST(req: NextRequest) {
       );
       await writeJsonStore(REQUESTS_KEY, updatedReqs);
 
-      let sentToTelegram = false;
-      if (botToken && chatId) {
-        const expDateStr = new Date(expiresAt).toLocaleDateString('ar-EG', {
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric',
+      const expDateStr = new Date(expiresAt).toLocaleDateString('ar-EG', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+
+      // Notify student on platform & Telegram
+      await sendPlatformAndTelegramNotification({
+        userId: targetUid,
+        telegramId: telegramId ? Number(telegramId) : undefined,
+        title: 'تم تفعيل اشتراكك في منصة الهَدَّاف بنجاح 🎉',
+        body: `📦 الباقة: <b>${plan.name}</b>\n📅 ساري حتى: <b>${expDateStr}</b>\nيمكنك الآن الاستمتاع بجميع الدروس والمذكرات والاختبارات فوراً.`,
+        link: '/inbox',
+      });
+
+      // Also activate any pending-payment booking for this student & notify both student and teacher
+      const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
+      const pendingBookingIdx = bookings.findIndex(
+        (b) => b.studentUid === targetUid && b.status === 'approved_awaiting_payment'
+      );
+      if (pendingBookingIdx !== -1) {
+        const b = bookings[pendingBookingIdx];
+        const activatedBooking: BookingRequest = {
+          ...b,
+          status: 'active_paid',
+          updatedAt: now.toISOString(),
+        };
+        bookings[pendingBookingIdx] = activatedBooking;
+        await writeJsonStore('bookings_requests', bookings);
+
+        const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+        const teacher = teachers.find((t) => t.uid === b.teacherUid);
+        const formattedDate = activatedBooking.scheduledAt
+          ? new Date(activatedBooking.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })
+          : 'تم التنسيق مع المعلم';
+        const meetingLine = activatedBooking.meetingUrl ? `\n🔗 رابط الحصة: ${activatedBooking.meetingUrl}` : '';
+
+        await sendPlatformAndTelegramNotification({
+          userId: b.studentUid,
+          telegramId: b.studentTelegramId || (telegramId ? Number(telegramId) : undefined),
+          title: 'تم تأكيد دفعك وتفعيل الحصة بنجاح 🎉',
+          body: `تم تفعيل حصتك مع المعلم <b>${b.teacherName}</b>.\n📚 المادة: <b>${b.subject}</b>\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}\n💬 يمكنك الآن مراسلة المعلم مباشرة.`,
+          link: `/teachers/${b.teacherUid}`,
         });
-        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: chatId,
-            parse_mode: 'HTML',
-            text: `🎉 <b>تم تفعيل اشتراكك في منصة الهَدَّاف التعليمية مباشرة!</b>\n\n📦 الباقة: <b>${plan.name}</b>\n📅 ساري حتى: <b>${expDateStr}</b>\n\nيمكنك الآن الدخول للمنصة والاستمتاع بجميع الدروس والمذكرات والاختبارات فوراً 🎓`,
-            reply_markup: {
-              inline_keyboard: [
-                [
-                  {
-                    text: '🚀 دخول المنصة الآن',
-                    url: `${(process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '')}/curriculum`,
-                  },
-                ],
-              ],
-            },
-          }),
-        }).catch(() => null);
-        sentToTelegram = Boolean(tgRes && tgRes.ok);
+
+        await sendPlatformAndTelegramNotification({
+          userId: b.teacherUid,
+          telegramId: teacher?.telegramId,
+          title: 'تم تأكيد دفع الطالب وتفعيل الحصة 💳',
+          body: `أتمّ الطالب <b>${b.studentName}</b> الدفع لحصة <b>${b.subject}</b>.\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}\nيمكنك التواصل معه الآن عبر لوحة المعلم.`,
+          link: '/teacher?tab=bookings',
+        });
       }
 
       return NextResponse.json({
         ok: true,
         status: 'approved',
         activatedDirectly: true,
-        sentToTelegram,
+        sentToTelegram: Boolean(botToken && chatId),
       });
     }
 
