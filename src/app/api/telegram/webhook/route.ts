@@ -7,6 +7,13 @@ import { SUBSCRIPTION_PLANS } from '@/lib/subscriptions';
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -33,10 +40,10 @@ async function sendTelegramMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(4000),
   });
 
   if (!res.ok) {
-    // Fallback without parse_mode so message always delivers
     await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -45,6 +52,7 @@ async function sendTelegramMessage(
         text: text.replace(/<[^>]+>/g, ''),
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
+      signal: AbortSignal.timeout(4000),
     });
   }
 }
@@ -53,7 +61,7 @@ async function fetchTelegramPhotoUrl(userId: number, botToken: string): Promise<
   try {
     const photosRes = await fetch(
       `https://api.telegram.org/bot${botToken}/getUserProfilePhotos?user_id=${userId}&limit=1`,
-      { signal: AbortSignal.timeout(2500) }
+      { signal: AbortSignal.timeout(1500) }
     );
     const photosData = await photosRes.json();
     const fileId = photosData?.result?.photos?.[0]?.[0]?.file_id;
@@ -61,7 +69,7 @@ async function fetchTelegramPhotoUrl(userId: number, botToken: string): Promise<
 
     const fileRes = await fetch(
       `https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`,
-      { signal: AbortSignal.timeout(2500) }
+      { signal: AbortSignal.timeout(1500) }
     );
     const fileData = await fileRes.json();
     const filePath = fileData?.result?.file_path;
@@ -163,34 +171,15 @@ export async function POST(req: NextRequest) {
         auth_date: Math.floor(Date.now() / 1000),
       };
 
-      // Lookup active registration session for this chat
-      let sessionId: string | null = null;
-      if (db) {
-        try {
-          const chatSnap = await getDoc(doc(db, 'telegram_chat_sessions', String(chatId)));
-          if (chatSnap.exists()) {
-            sessionId = chatSnap.data()?.sessionId || null;
-          }
-          if (sessionId) {
-            await setDoc(doc(db, 'telegram_login_sessions', sessionId), {
-              status: 'verified',
-              user: tgUser,
-              updatedAt: Date.now(),
-            });
-          }
-        } catch (err) {
-          console.warn('Firestore session update skipped:', err);
-        }
-      }
-
       const token = signTelegramLoginToken(tgUser, botToken);
       const registerUrl = `${SITE_URL}/auth/register?tg_token=${encodeURIComponent(token)}`;
       const fullName = escapeHtml(`${tgUser.first_name} ${tgUser.last_name || ''}`.trim());
 
+      // Send Telegram confirmation immediately (never wait on Firestore!)
       await sendTelegramMessage(
         botToken,
         chatId,
-        `✅ <b>تم التحقق من رقم هاتفك وحسابك بنجاح!</b>\n\n👤 الاسم: <b>${fullName}</b>\n📱 الهاتف: <code>${escapeHtml(normalizedPhone)}</code>\n\nارجع الآن لصفحة التسجيل لإدخال كلمة المرور وإكمال إنشاء حسابك، أو اضغط الزر بالأسفل:`,
+        `✅ <b>تم التحقق من رقم هاتفك وحسابك بنجاح!</b>\n\n👤 الاسم: <b>${fullName}</b>\n📱 الهاتف: <code>${escapeHtml(normalizedPhone)}</code>\n\nاضغط على الزر بالأسفل للعودة وإكمال كلمة المرور وإنشاء حسابك:`,
         { remove_keyboard: true }
       );
 
@@ -206,27 +195,32 @@ export async function POST(req: NextRequest) {
         }
       );
 
+      // Best-effort Firestore session update with strict 1.2s timeout
+      if (db) {
+        await withTimeout(
+          (async () => {
+            try {
+              const chatSnap = await getDoc(doc(db, 'telegram_chat_sessions', String(chatId)));
+              const sessionId = chatSnap.exists() ? chatSnap.data()?.sessionId : null;
+              if (sessionId) {
+                await setDoc(doc(db, 'telegram_login_sessions', sessionId), {
+                  status: 'verified',
+                  user: tgUser,
+                  updatedAt: Date.now(),
+                });
+              }
+            } catch {}
+          })(),
+          1200,
+          undefined
+        );
+      }
+
       return NextResponse.json({ ok: true });
     }
 
     // 3. Handle payment receipt photo / document
     if (message.photo || message.document) {
-      if (db) {
-        try {
-          const receiptId = `receipt_${from.id}_${Date.now()}`;
-          await setDoc(doc(db, 'subscription_requests', receiptId), {
-            id: receiptId,
-            telegramId: from.id,
-            telegramUsername: from.username || null,
-            userName: `${from.first_name || ''} ${from.last_name || ''}`.trim(),
-            chatId,
-            caption: message.caption || '',
-            status: 'pending_review',
-            createdAt: new Date().toISOString(),
-          });
-        } catch {}
-      }
-
       await sendTelegramMessage(
         botToken,
         chatId,
@@ -237,6 +231,23 @@ export async function POST(req: NextRequest) {
           ],
         }
       );
+
+      if (db) {
+        await withTimeout(
+          setDoc(doc(db, 'subscription_requests', `receipt_${from.id}_${Date.now()}`), {
+            telegramId: from.id,
+            telegramUsername: from.username || null,
+            userName: `${from.first_name || ''} ${from.last_name || ''}`.trim(),
+            chatId,
+            caption: message.caption || '',
+            status: 'pending_review',
+            createdAt: new Date().toISOString(),
+          }).catch(() => {}),
+          1200,
+          undefined
+        );
+      }
+
       return NextResponse.json({ ok: true });
     }
 
@@ -283,20 +294,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (sessionId && db) {
-      try {
-        await setDoc(doc(db, 'telegram_chat_sessions', String(chatId)), {
-          sessionId,
-          updatedAt: Date.now(),
-        });
-      } catch {}
-    }
-
     const firstName = escapeHtml(from.first_name || 'بك');
+
+    // Reply IMMEDIATELY so Telegram never times out waiting for Firestore
     await sendTelegramMessage(
       botToken,
       chatId,
-      `أهلاً بك يا <b>${firstName}</b> في بوت <b>منصة الهَدَّاف التعليمية</b> 🎓\n\nلإتمام التحقق من رقم هاتفك وإنشاء حسابك، اضغط على زر <b>«📱 مشاركة رقم هاتفي للتحقق»</b> بالأسفل:\n\n<i>(ملاحظة: زر مشاركة رقم الهاتف يعمل من تطبيق تيليجرام على الجوال أو الكمبيوتر)</i>`,
+      `أهلاً بك يا <b>${firstName}</b> في بوت <b>منصة الهَدَّاف التعليمية</b> 🎓\n\nلإتمام التحقق من رقم هاتفك وإنشاء حسابك، اضغط على زر <b>«📱 مشاركة رقم هاتفي للتحقق»</b> بالأسفل:`,
       {
         keyboard: [
           [
@@ -314,6 +318,17 @@ export async function POST(req: NextRequest) {
         one_time_keyboard: false,
       }
     );
+
+    if (sessionId && db) {
+      await withTimeout(
+        setDoc(doc(db, 'telegram_chat_sessions', String(chatId)), {
+          sessionId,
+          updatedAt: Date.now(),
+        }).catch(() => {}),
+        1200,
+        undefined
+      );
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {
