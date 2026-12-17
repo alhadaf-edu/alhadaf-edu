@@ -9,7 +9,7 @@ import { useLessons } from '@/context/LessonsContext';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { auth } from '@/lib/firebase';
-import { CountryCode, StageType, TelegramUser } from '@/types';
+import { CountryCode, StageType, TeacherPayoutMethod, TelegramUser } from '@/types';
 import {
   User,
   Mail,
@@ -50,6 +50,10 @@ function RegisterPageContent() {
   const [teacherGrades, setTeacherGrades] = useState<number[]>([1]);
   const [teacherSubjects, setTeacherSubjects] = useState<string[]>([]);
   const [customSubjectInput, setCustomSubjectInput] = useState('');
+  const [payoutMethod, setPayoutMethod] = useState<TeacherPayoutMethod>('stcpay');
+  const [payoutAccount, setPayoutAccount] = useState('');
+  const [payoutHolderName, setPayoutHolderName] = useState('');
+  const [agreedToCharter, setAgreedToCharter] = useState(false);
 
   // Telegram Bot Phone Verification State
   const [verifiedTgUser, setVerifiedTgUser] = useState<TelegramUser | null>(null);
@@ -192,6 +196,15 @@ function RegisterPageContent() {
         setError('يرجى اختيار أو إضافة مادة دراسية واحدة على الأقل.');
         return;
       }
+      if (!payoutAccount.trim()) {
+        setError('يرجى إدخال رقم حساب استلام المستحقات المالية (STC Pay / فودافون كاش / آيبان).');
+        return;
+      }
+    }
+
+    if (!agreedToCharter) {
+      setError('يرجى قراءة وثيقة الالتزام والموافقة على بنودها للمتابعة.');
+      return;
     }
 
     setLoading(true);
@@ -223,6 +236,11 @@ function RegisterPageContent() {
               grades: teacherGrades,
               subjects: teacherSubjects,
               telegramId: verifiedTgUser.id,
+              payoutMethod,
+              payoutAccount: payoutAccount.trim(),
+              payoutHolderName: payoutHolderName.trim() || name.trim(),
+              agreedToCharter: true,
+              agreedToCharterAt: new Date().toISOString(),
             }),
           }).catch(() => {});
         }
@@ -613,6 +631,44 @@ function RegisterPageContent() {
                     </div>
                   )}
                 </div>
+
+                {/* Teacher Payout Method */}
+                <div className="pt-3 border-t border-emerald-200/60 dark:border-emerald-800/40 space-y-2.5">
+                  <label className="block text-xs font-black text-emerald-800 dark:text-emerald-300">
+                    💳 بيانات استلام مستحقاتك المالية (لتحويل أجر الحصص / الدفع الشهري):
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <select
+                      value={payoutMethod}
+                      onChange={(e) => setPayoutMethod(e.target.value as TeacherPayoutMethod)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 px-3 text-xs font-bold text-slate-900 dark:text-white"
+                    >
+                      <option value="stcpay">STC Pay (السعودية)</option>
+                      <option value="bank_sa">تحويل بنكي — آيبان IBAN (السعودية)</option>
+                      <option value="vodafone_cash">فودافون كاش (مصر)</option>
+                      <option value="wepay">WE Pay — وي باي (مصر)</option>
+                      <option value="instapay">إنستاباي InstaPay (مصر)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={payoutHolderName}
+                      onChange={(e) => setPayoutHolderName(e.target.value)}
+                      placeholder="اسم صاحب الحساب / المحفظة"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 px-3 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={payoutAccount}
+                    onChange={(e) => setPayoutAccount(e.target.value)}
+                    placeholder="رقم الجوال / المحفظة / رقم الآيبان IBAN أو حساب إنستاباي"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 px-3 text-xs text-slate-900 dark:text-white"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    يمكنك تعديل وسيلة استلام المستحقات في أي وقت من لوحة المعلم ← ملفي الشخصي.
+                  </p>
+                </div>
               </div>
             )}
 
@@ -677,9 +733,47 @@ function RegisterPageContent() {
               </div>
             </div>
 
+            {/* 8. Platform Charter & Commitment Agreement (Student/Parent & Teacher) */}
+            <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black text-amber-800 dark:text-gold-400">
+                  📜 {accountType === 'teacher' ? 'وثيقة التزام المعلم (ميثاق المهنة)' : 'وثيقة التزام الطالب وولي الأمر'}
+                </span>
+                <span className="text-[10px] font-bold text-slate-500">إلزامية قبل التسجيل</span>
+              </div>
+              <div className="max-h-28 overflow-y-auto rounded-xl bg-white dark:bg-slate-900/90 border border-amber-100 dark:border-slate-800 p-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
+                {accountType === 'teacher' ? (
+                  <>
+                    <p>1. أتعهد بتقديم شرح علمي أمين وبجودة عالية والالتزام التام بمواعيد الحصص المعتمدة مع الطلاب.</p>
+                    <p>2. أتعهد بعدم طلب أو استلام أي مبالغ مالية من الطلاب أو أولياء الأمور خارج القنوات الرسمية لمنصة الهَدَّاف.</p>
+                    <p>3. ألتزم باحترام خصوصية الطلاب وبياناتهم وعدم استخدامها خارج إطار الحصص التعليمية.</p>
+                    <p>4. تُحتسب مستحقاتي المالية تلقائياً عن كل حصة مدفوعة وتُحوّل عبر وسيلة الاستلام المسجلة في ملفي (بالحصة أو تسوية شهرية).</p>
+                  </>
+                ) : (
+                  <>
+                    <p>1. أتعهد (كطالب أو ولي أمر) بالالتزام بآداب الحصة التعليمية واحترام المعلم والانضباط في المواعيد المحجوزة.</p>
+                    <p>2. أتعهد بسداد رسوم الباقات أو الحصص الخاصة عبر القنوات الرسمية للمنصة فقط لضمان الحقوق.</p>
+                    <p>3. ألتزم بعدم تسجيل أو نشر أو مشاركة المحتوى التعليمي المدفوع أو الحصص الخاصة خارج المنصة.</p>
+                    <p>4. في حال الاعتذار عن حصة، يتم التنسيق المسبق مع المعلم وإدارة المنصة وفق سياسة الحجز.</p>
+                  </>
+                )}
+              </div>
+              <label className="flex items-start gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={agreedToCharter}
+                  onChange={(e) => setAgreedToCharter(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+                />
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  أقرّ بقراءة {accountType === 'teacher' ? 'وثيقة التزام المعلم' : 'وثيقة التزام الطالب وولي الأمر'} والموافقة الكاملة على جميع بنودها.
+                </span>
+              </label>
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !agreedToCharter}
               className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-600 to-indigo-700 hover:from-primary-700 hover:to-indigo-800 text-white py-3 text-xs font-bold shadow-md transition-all disabled:opacity-50"
             >
               {loading ? (

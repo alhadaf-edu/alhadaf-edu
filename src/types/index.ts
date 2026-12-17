@@ -301,6 +301,8 @@ export interface TeacherDemoVideo {
   youtubeId: string;
 }
 
+export type TeacherPayoutMethod = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'wepay' | 'instapay';
+
 export interface TeacherProfileData {
   uid: string;
   displayName: string;
@@ -315,7 +317,26 @@ export interface TeacherProfileData {
   sessionPriceEGP: number;
   demoVideos: TeacherDemoVideo[];
   telegramId?: number;
+  payoutMethod?: TeacherPayoutMethod;
+  payoutAccount?: string;
+  payoutHolderName?: string;
+  agreedToCharter?: boolean;
+  agreedToCharterAt?: string;
   updatedAt: string;
+}
+
+export interface TeacherPayout {
+  id: string;
+  teacherUid: string;
+  teacherName: string;
+  payoutMode: 'per_session' | 'monthly';
+  amountSAR: number;
+  amountEGP: number;
+  payoutMethod?: string;
+  payoutAccount?: string;
+  note?: string;
+  paidBy: string;
+  createdAt: string;
 }
 
 export type BookingStatus =

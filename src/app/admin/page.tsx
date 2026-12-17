@@ -109,6 +109,25 @@ export default function AdminDashboardPage() {
   const [selectedReqPlan, setSelectedReqPlan] = useState<Record<string, SubscriptionPlanId>>({});
   const [selectedReqUid, setSelectedReqUid] = useState<Record<string, string>>({});
   const [adminBookings, setAdminBookings] = useState<any[]>([]);
+  const [teacherSummaries, setTeacherSummaries] = useState<any[]>([]);
+  const [payoutAmountSARMap, setPayoutAmountSARMap] = useState<Record<string, string>>({});
+  const [payoutAmountEGPMap, setPayoutAmountEGPMap] = useState<Record<string, string>>({});
+  const [payoutModeMap, setPayoutModeMap] = useState<Record<string, 'per_session' | 'monthly'>>({});
+  const [payoutNoteMap, setPayoutNoteMap] = useState<Record<string, string>>({});
+
+  const fetchTeacherPayouts = useCallback(async () => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    try {
+      const res = await fetch(`/api/teacher-payouts?adminEmail=${encodeURIComponent(callerEmail)}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.teachersSummary)) {
+        setTeacherSummaries(data.teachersSummary);
+      }
+    } catch {}
+  }, [user?.email, profile?.email]);
 
   const fetchAdminBookings = useCallback(async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -250,8 +269,9 @@ export default function AdminDashboardPage() {
       fetchSubscriptionRequests();
       fetchEditablePlans();
       fetchAdminBookings();
+      fetchTeacherPayouts();
     }
-  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings]);
+  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings, fetchTeacherPayouts]);
 
   const handleGenerateCode = async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -1265,6 +1285,117 @@ export default function AdminDashboardPage() {
                                 تفعيل الحجز بعد الدفع
                               </button>
                             )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 0.5 Teacher Earnings & Payouts (Per-Session / Monthly) */}
+            {teacherSummaries.length > 0 && (
+              <div className="rounded-3xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">
+                      💰 مستحقات المعلمين وصرف الأرباح (بالحصة / الدفع الشهري)
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      يُحسب إجمالي أجر المعلم تلقائياً من الحصص المدفوعة مع عرض وسيلة الاستلام المسجلة.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3 font-bold">المعلم</th>
+                        <th className="px-4 py-3 font-bold">وسيلة الاستلام</th>
+                        <th className="px-4 py-3 font-bold">الحصص / المكتسب</th>
+                        <th className="px-4 py-3 font-bold">المتبقي للصرف</th>
+                        <th className="px-4 py-3 font-bold">تسجيل تحويل (بالحصة / شهري)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {teacherSummaries.map((t) => (
+                        <tr key={t.uid}>
+                          <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">أ/ {t.displayName}</td>
+                          <td className="px-4 py-3 text-[11px]">
+                            <p className="font-bold text-primary-600 dark:text-gold-400">{t.payoutMethod || 'غير محددة'}</p>
+                            <p className="text-slate-500" dir="ltr">{t.payoutAccount || '—'}</p>
+                            {t.payoutHolderName && <p className="text-slate-400">{t.payoutHolderName}</p>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-emerald-600">{t.paidSessionsCount} حصة مدفوعة</p>
+                            <p className="text-[11px] text-slate-500">{t.totalEarnedSAR} ر.س / {t.totalEarnedEGP} ج.م</p>
+                          </td>
+                          <td className="px-4 py-3 font-black text-[#F57005]">
+                            {t.remainingSAR} ر.س / {t.remainingEGP} ج.م
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={payoutModeMap[t.uid] || 'per_session'}
+                                onChange={(e) => setPayoutModeMap((prev) => ({ ...prev, [t.uid]: e.target.value as 'per_session' | 'monthly' }))}
+                                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px] font-bold"
+                              >
+                                <option value="per_session">بالحصة</option>
+                                <option value="monthly">دفع شهري</option>
+                              </select>
+                              <input
+                                type="number"
+                                placeholder="ر.س"
+                                value={payoutAmountSARMap[t.uid] ?? String(t.remainingSAR || '')}
+                                onChange={(e) => setPayoutAmountSARMap((prev) => ({ ...prev, [t.uid]: e.target.value }))}
+                                className="w-16 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px]"
+                              />
+                              <input
+                                type="number"
+                                placeholder="ج.م"
+                                value={payoutAmountEGPMap[t.uid] ?? String(t.remainingEGP || '')}
+                                onChange={(e) => setPayoutAmountEGPMap((prev) => ({ ...prev, [t.uid]: e.target.value }))}
+                                className="w-16 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px]"
+                              />
+                              <input
+                                type="text"
+                                placeholder="ملاحظة"
+                                value={payoutNoteMap[t.uid] || ''}
+                                onChange={(e) => setPayoutNoteMap((prev) => ({ ...prev, [t.uid]: e.target.value }))}
+                                className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const callerEmail = user?.email || profile?.email || '';
+                                  const amountSAR = Number(payoutAmountSARMap[t.uid] ?? t.remainingSAR ?? 0);
+                                  const amountEGP = Number(payoutAmountEGPMap[t.uid] ?? t.remainingEGP ?? 0);
+                                  const res = await fetch('/api/teacher-payouts', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      adminEmail: callerEmail,
+                                      teacherUid: t.uid,
+                                      payoutMode: payoutModeMap[t.uid] || 'per_session',
+                                      amountSAR,
+                                      amountEGP,
+                                      note: payoutNoteMap[t.uid] || '',
+                                    }),
+                                  });
+                                  const d = await res.json();
+                                  if (d?.ok) {
+                                    setRequestActionNotice(`✅ تم تسجيل صرف مستحقات أ/ ${t.displayName} وإشعاره عبر المنصة وتيليجرام!`);
+                                    fetchTeacherPayouts();
+                                  } else {
+                                    setRequestActionNotice(d?.error || 'تعذر تسجيل التحويل.');
+                                  }
+                                }}
+                                className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                              >
+                                صرف وإشعار
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}

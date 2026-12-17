@@ -50,8 +50,13 @@ export async function POST(req: NextRequest) {
       experienceYears: Number(body?.experienceYears) || 1,
       sessionPriceSAR: Number(body?.sessionPriceSAR) || 50,
       sessionPriceEGP: Number(body?.sessionPriceEGP) || 150,
-      demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : [],
+      demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : existing[idx]?.demoVideos || [],
       telegramId: body?.telegramId ? Number(body.telegramId) : existing[idx]?.telegramId,
+      payoutMethod: body?.payoutMethod || existing[idx]?.payoutMethod,
+      payoutAccount: body?.payoutAccount !== undefined ? String(body.payoutAccount).trim() : existing[idx]?.payoutAccount,
+      payoutHolderName: body?.payoutHolderName !== undefined ? String(body.payoutHolderName).trim() : existing[idx]?.payoutHolderName,
+      agreedToCharter: body?.agreedToCharter !== undefined ? Boolean(body.agreedToCharter) : existing[idx]?.agreedToCharter,
+      agreedToCharterAt: body?.agreedToCharterAt || existing[idx]?.agreedToCharterAt,
       updatedAt: new Date().toISOString(),
     };
 

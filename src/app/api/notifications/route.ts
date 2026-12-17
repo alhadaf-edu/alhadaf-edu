@@ -42,3 +42,26 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const uid = String(body?.uid || '').trim();
+    const id = String(body?.id || '').trim();
+    const clearAll = Boolean(body?.clearAll);
+
+    if (!uid) {
+      return NextResponse.json({ ok: false, error: 'معرّف المستخدم مفقود.' }, { status: 400 });
+    }
+
+    const all = await readJsonStore<PlatformNotification[]>(NOTIFICATIONS_KEY, []);
+    const filtered = clearAll
+      ? all.filter((n) => n.userId !== uid)
+      : all.filter((n) => !(n.userId === uid && n.id === id));
+
+    await writeJsonStore(NOTIFICATIONS_KEY, filtered);
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 500 });
+  }
+}

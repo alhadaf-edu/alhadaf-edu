@@ -7,7 +7,7 @@ import { useLessons } from '@/context/LessonsContext';
 import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
-import { BookingRequest, CountryCode, DirectMessage, Lesson, Question, Quiz, StageType, TeacherDemoVideo, TeacherPost } from '@/types';
+import { BookingRequest, CountryCode, DirectMessage, Lesson, Question, Quiz, StageType, TeacherDemoVideo, TeacherPayout, TeacherPayoutMethod, TeacherPost } from '@/types';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import {
   BookOpenCheck,
@@ -32,12 +32,12 @@ export default function TeacherDashboardPage() {
   const { user, profile, isTeacher, isAdmin, loading: authLoading, updateUserProfile } = useAuth();
   const { lessons, quizzes, addLesson, deleteLesson, addQuiz, deleteQuiz } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'lessons' | 'quizzes' | 'posts' | 'bookings' | 'profile'>('lessons');
+  const [activeTab, setActiveTab] = useState<'lessons' | 'quizzes' | 'posts' | 'bookings' | 'earnings' | 'profile'>('lessons');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'profile' || tabParam === 'lessons' || tabParam === 'quizzes' || tabParam === 'posts' || tabParam === 'bookings') {
+      if (tabParam === 'profile' || tabParam === 'lessons' || tabParam === 'quizzes' || tabParam === 'posts' || tabParam === 'bookings' || tabParam === 'earnings') {
         setActiveTab(tabParam);
       }
     }
@@ -63,6 +63,19 @@ export default function TeacherDashboardPage() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [teacherStages, setTeacherStages] = useState<StageType[]>([]);
   const [teacherGrades, setTeacherGrades] = useState<number[]>([]);
+  const [payoutMethod, setPayoutMethod] = useState<TeacherPayoutMethod>('stcpay');
+  const [payoutAccount, setPayoutAccount] = useState('');
+  const [payoutHolderName, setPayoutHolderName] = useState('');
+  const [earningsSummary, setEarningsSummary] = useState<{
+    paidSessionsCount: number;
+    totalEarnedSAR: number;
+    totalEarnedEGP: number;
+    totalPaidSAR: number;
+    totalPaidEGP: number;
+    remainingSAR: number;
+    remainingEGP: number;
+  } | null>(null);
+  const [teacherPayouts, setTeacherPayouts] = useState<TeacherPayout[]>([]);
 
   // Bookings & Direct Chat State
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
@@ -83,12 +96,13 @@ export default function TeacherDashboardPage() {
   const loadTeacherData = useCallback(async () => {
     if (!profile?.uid) return;
     try {
-      const [tRes, bRes, pRes] = await Promise.all([
+      const [tRes, bRes, pRes, payRes] = await Promise.all([
         fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
         fetch(`/api/bookings?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
         fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
+        fetch(`/api/teacher-payouts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
       ]);
-      const [tData, bData, pData] = await Promise.all([tRes.json(), bRes.json(), pRes.json()]);
+      const [tData, bData, pData, payData] = await Promise.all([tRes.json(), bRes.json(), pRes.json(), payRes.json()]);
       if (tData?.ok && tData?.teacher) {
         setBio(tData.teacher.bio || '');
         setSubjectsText((tData.teacher.subjects || []).join('، '));
@@ -99,6 +113,9 @@ export default function TeacherDashboardPage() {
         setTeacherPhoto(tData.teacher.photoURL || profile?.photoURL || '');
         setTeacherStages(Array.isArray(tData.teacher.stages) ? tData.teacher.stages : []);
         setTeacherGrades(Array.isArray(tData.teacher.grades) ? tData.teacher.grades : []);
+        if (tData.teacher.payoutMethod) setPayoutMethod(tData.teacher.payoutMethod);
+        setPayoutAccount(tData.teacher.payoutAccount || '');
+        setPayoutHolderName(tData.teacher.payoutHolderName || '');
       } else if (profile?.photoURL) {
         setTeacherPhoto(profile.photoURL);
       }
@@ -107,6 +124,10 @@ export default function TeacherDashboardPage() {
       }
       if (pData?.ok && Array.isArray(pData.posts)) {
         setPosts(pData.posts);
+      }
+      if (payData?.ok) {
+        if (payData.summary) setEarningsSummary(payData.summary);
+        if (Array.isArray(payData.payouts)) setTeacherPayouts(payData.payouts);
       }
     } catch {}
   }, [profile?.uid]);
@@ -443,6 +464,17 @@ export default function TeacherDashboardPage() {
           >
             <Calendar className="h-4 w-4" />
             <span>طلبات الحصص والبريد ({bookings.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('earnings')}
+            className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
+              activeTab === 'earnings'
+                ? 'bg-amber-500 text-slate-950 shadow'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>💰 المستحقات والأرباح</span>
           </button>
           <button
             type="button"
@@ -1221,6 +1253,41 @@ export default function TeacherDashboardPage() {
               )}
             </div>
 
+            {/* Payout Method Editor */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <label className="block text-xs font-black text-slate-800 dark:text-white">
+                💳 وسيلة استلام المستحقات المالية (أجر الحصص / الدفع الشهري):
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <select
+                  value={payoutMethod}
+                  onChange={(e) => setPayoutMethod(e.target.value as TeacherPayoutMethod)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                >
+                  <option value="stcpay">STC Pay (السعودية)</option>
+                  <option value="bank_sa">تحويل بنكي — آيبان IBAN (السعودية)</option>
+                  <option value="vodafone_cash">فودافون كاش (مصر)</option>
+                  <option value="wepay">WE Pay — وي باي (مصر)</option>
+                  <option value="instapay">إنستاباي InstaPay (مصر)</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="اسم صاحب الحساب / المحفظة"
+                  value={payoutHolderName}
+                  onChange={(e) => setPayoutHolderName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="رقم المحفظة / الآيبان / إنستاباي"
+                  value={payoutAccount}
+                  onChange={(e) => setPayoutAccount(e.target.value)}
+                  dir="ltr"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
             <button
               type="button"
               disabled={savingProfile}
@@ -1249,6 +1316,9 @@ export default function TeacherDashboardPage() {
                       sessionPriceEGP,
                       demoVideos,
                       telegramId: profile.telegramId,
+                      payoutMethod,
+                      payoutAccount,
+                      payoutHolderName,
                     }),
                   });
                   const d = await res.json();
@@ -1262,6 +1332,73 @@ export default function TeacherDashboardPage() {
               <Save className="h-4 w-4" />
               <span>{savingProfile ? 'جاري الحفظ...' : 'حفظ ونشر ملفي الشخصي'}</span>
             </button>
+          </div>
+        )}
+
+        {/* Tab 5: Teacher Earnings & Payouts */}
+        {activeTab === 'earnings' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+                <p className="text-xs font-bold text-slate-500">إجمالي أرباح الحصص المدفوعة ({earningsSummary?.paidSessionsCount || 0} حصة)</p>
+                <p className="text-xl font-black text-emerald-600 mt-1">
+                  {earningsSummary?.totalEarnedSAR || 0} ر.س / {earningsSummary?.totalEarnedEGP || 0} ج.م
+                </p>
+              </div>
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+                <p className="text-xs font-bold text-slate-500">إجمالي ما تم تحويله لك</p>
+                <p className="text-xl font-black text-primary-600 dark:text-gold-400 mt-1">
+                  {earningsSummary?.totalPaidSAR || 0} ر.س / {earningsSummary?.totalPaidEGP || 0} ج.م
+                </p>
+              </div>
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+                <p className="text-xs font-bold text-slate-500">الرصيد المتبقي للصرف</p>
+                <p className="text-xl font-black text-[#F57005] mt-1">
+                  {earningsSummary?.remainingSAR || 0} ر.س / {earningsSummary?.remainingEGP || 0} ج.م
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs space-y-1">
+                <p className="font-black text-slate-900 dark:text-white">وسيلة استلام المستحقات الحالية:</p>
+                <p className="text-slate-600 dark:text-slate-300">
+                  {payoutMethod} {payoutAccount ? `— ${payoutAccount}` : '(لم تُحدد بعد)'} {payoutHolderName ? `(${payoutHolderName})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                className="rounded-xl bg-slate-900 dark:bg-slate-700 text-white px-4 py-2 text-xs font-bold"
+              >
+                تعديل وسيلة الاستلام
+              </button>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-3">
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">سجل التحويلات المستلمة</h3>
+              {teacherPayouts.length === 0 ? (
+                <p className="text-xs text-slate-400 py-6 text-center">لم يتم تسجيل تحويلات مالية بعد.</p>
+              ) : (
+                <div className="space-y-2">
+                  {teacherPayouts.map((p) => (
+                    <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-100 dark:border-slate-800 p-3 text-xs">
+                      <div>
+                        <p className="font-black text-slate-900 dark:text-white">
+                          {p.payoutMode === 'monthly' ? 'تسوية شهرية' : 'دفع أجر حصة'} — {p.amountSAR > 0 ? `${p.amountSAR} ر.س` : ''} {p.amountEGP > 0 ? `${p.amountEGP} ج.م` : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {p.payoutMethod} {p.payoutAccount ? `(${p.payoutAccount})` : ''} {p.note ? `• ${p.note}` : ''}
+                        </p>
+                      </div>
+                      <span className="text-[11px] text-slate-400">
+                        {new Date(p.createdAt).toLocaleDateString('ar-EG')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

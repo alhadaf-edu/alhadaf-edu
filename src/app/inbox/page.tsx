@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Send,
   Clock,
+  Trash2,
 } from 'lucide-react';
 
 export default function InboxPage() {
@@ -57,6 +58,26 @@ export default function InboxPage() {
   useEffect(() => {
     if (profile?.uid) loadInbox();
   }, [profile?.uid, loadInbox]);
+
+  const handleDeleteNotification = async (id: string) => {
+    if (!profile?.uid) return;
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    await fetch('/api/notifications', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: profile.uid, id }),
+    }).catch(() => {});
+  };
+
+  const handleClearAllNotifications = async () => {
+    if (!profile?.uid || notifications.length === 0) return;
+    setNotifications([]);
+    await fetch('/api/notifications', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: profile.uid, clearAll: true }),
+    }).catch(() => {});
+  };
 
   const loadChatMessages = async (bookingId: string) => {
     setActiveChatBookingId(bookingId);
@@ -167,6 +188,18 @@ export default function InboxPage() {
           </div>
         ) : activeTab === 'notifications' ? (
           <div className="space-y-3">
+            {notifications.length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleClearAllNotifications}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>حذف جميع الإشعارات</span>
+                </button>
+              </div>
+            )}
             {notifications.length === 0 ? (
               <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center text-xs text-slate-400">
                 لا توجد إشعارات حتى الآن.
@@ -179,9 +212,19 @@ export default function InboxPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-black text-slate-900 dark:text-white">{n.title}</h3>
-                    <span className="text-[11px] text-slate-400">
-                      {new Date(n.createdAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] text-slate-400">
+                        {new Date(n.createdAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNotification(n.id)}
+                        title="حذف الإشعار"
+                        className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <p
                     className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line"
