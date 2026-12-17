@@ -188,6 +188,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(initialProfile);
         setLoading(false);
 
+        // 1b. Sync subscription status from Cloudinary store (works without Firestore billing)
+        fetch(`/api/subscriptions/status?uid=${encodeURIComponent(currentUser.uid)}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.ok && d?.subscription) {
+              setProfile((prev) => {
+                if (!prev) return prev;
+                const merged = { ...prev, subscription: d.subscription };
+                try {
+                  localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(merged));
+                } catch {}
+                return merged;
+              });
+            }
+          })
+          .catch(() => {});
+
         // 2. Background Firestore sync (non-blocking)
         if (db) {
           const userDocRef = doc(db, 'users', currentUser.uid);

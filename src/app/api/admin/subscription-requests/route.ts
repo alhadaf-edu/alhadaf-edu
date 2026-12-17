@@ -5,19 +5,14 @@ import {
   getGoogleAccessToken,
 } from '@/lib/firebaseAdmin';
 import { generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
-import { SubscriptionInfo, SubscriptionPlanId } from '@/types';
+import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
+import { ActivationCode, SubscriptionInfo, SubscriptionPlanId } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
-function decodeVal(val: any): any {
-  if (!val || typeof val !== 'object') return val;
-  if ('stringValue' in val) return val.stringValue;
-  if ('integerValue' in val) return Number(val.integerValue);
-  if ('doubleValue' in val) return Number(val.doubleValue);
-  if ('booleanValue' in val) return Boolean(val.booleanValue);
-  if ('timestampValue' in val) return val.timestampValue;
-  return undefined;
-}
+const REQUESTS_KEY = 'subscription_requests';
+const CODES_KEY = 'activation_codes';
+const USER_SUBS_KEY = 'user_subscriptions';
 
 export async function GET(req: NextRequest) {
   try {
@@ -26,39 +21,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'غير مصرح لك.' }, { status: 403 });
     }
 
-    const creds = getServiceAccountCredentials();
-    if (!creds) {
-      return NextResponse.json({ ok: false, requests: [] });
-    }
-
-    const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-    const res = await fetch(
-      `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests?pageSize=200`,
-      { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
-    );
-
-    if (!res.ok) {
-      return NextResponse.json({ ok: true, requests: [] });
-    }
-
-    const data = await res.json();
-    const docs = Array.isArray(data?.documents) ? data.documents : [];
-    const requests = docs.map((d: any) => {
-      const obj: Record<string, any> = {};
-      for (const [k, v] of Object.entries(d.fields || {})) {
-        const val = decodeVal(v);
-        if (val !== undefined) obj[k] = val;
-      }
-      if (!obj.id && d.name) {
-        obj.id = String(d.name).split('/').pop();
-      }
-      return obj;
-    });
-
-    requests.sort((a: any, b: any) =>
-      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
-    );
-
+    const requests = await readJsonStore<any[]>(REQUESTS_KEY, []);
+    requests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     return NextResponse.json({ ok: true, requests });
   } catch (err: any) {
     return NextResponse.json(
@@ -87,28 +51,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'معرّف الطلب مفقود.' }, { status: 400 });
     }
 
-    const creds = getServiceAccountCredentials();
-    if (!creds) {
-      return NextResponse.json({ ok: false, error: 'مفتاح الخدمة غير مضبوط.' }, { status: 500 });
-    }
-
-    const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
+    const requests = await readJsonStore<any[]>(REQUESTS_KEY, []);
 
     if (action === 'reject') {
-      await fetch(
-        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests/${encodeURIComponent(requestId)}?updateMask.fieldPaths=status`,
-        {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            fields: { status: { stringValue: 'rejected' } },
-          }),
-        }
+      const updatedReqs = requests.map((r) =>
+        r.id === requestId ? { ...r, status: 'rejected' } : r
       );
+      await writeJsonStore(REQUESTS_KEY, updatedReqs);
 
       if (botToken && chatId) {
         await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
@@ -129,45 +79,33 @@ export async function POST(req: NextRequest) {
 
     // ── Direct Activation (no activation code required) ──────────────────
     if (action === 'activate_direct') {
-      // Auto-resolve UID by telegramId if not explicitly passed
+      // Auto-resolve UID by telegramId from Firebase Auth email (`tg_<id>@...`) if not selected
       if (!targetUid && telegramId) {
-        try {
-          const qRes = await fetch(
-            `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents:runQuery`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                structuredQuery: {
-                  from: [{ collectionId: 'users' }],
-                  where: {
-                    fieldFilter: {
-                      field: { fieldPath: 'telegramId' },
-                      op: 'EQUAL',
-                      value: { integerValue: String(telegramId) },
-                    },
-                  },
-                  limit: 1,
-                },
-              }),
+        const creds = getServiceAccountCredentials();
+        if (creds) {
+          try {
+            const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+            const authRes = await fetch(
+              `https://identitytoolkit.googleapis.com/v1/projects/${creds.projectId}/accounts:batchGet?maxResults=500`,
+              { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+            );
+            if (authRes.ok) {
+              const authData = await authRes.json();
+              const accounts = Array.isArray(authData?.users) ? authData.users : [];
+              const matched = accounts.find((acc: any) =>
+                String(acc.email || '').startsWith(`tg_${telegramId}@`)
+              );
+              if (matched?.localId) {
+                targetUid = String(matched.localId);
+              }
             }
-          );
-          if (qRes.ok) {
-            const rows = await qRes.json();
-            const docName = rows?.[0]?.document?.name;
-            if (docName) {
-              targetUid = String(docName).split('/').pop() || '';
-            }
-          }
-        } catch {}
+          } catch {}
+        }
       }
 
       if (!targetUid) {
         return NextResponse.json(
-          { ok: false, error: 'يرجى تحديد حساب الطالب من القائمة لتفعيل الاشتراك له مباشرة.' },
+          { ok: false, error: 'يرجى اختيار حساب الطالب من القائمة بجانب الطلب لتفعيل الاشتراك له مباشرة.' },
           { status: 400 }
         );
       }
@@ -182,58 +120,16 @@ export async function POST(req: NextRequest) {
         expiresAt,
       };
 
-      // Update user's subscription directly in Firestore
-      const userUpdateRes = await fetch(
-        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/users/${encodeURIComponent(targetUid)}?updateMask.fieldPaths=subscription`,
-        {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            fields: {
-              subscription: {
-                mapValue: {
-                  fields: {
-                    planId: { stringValue: subscription.planId },
-                    planName: { stringValue: subscription.planName },
-                    status: { stringValue: subscription.status },
-                    startedAt: { stringValue: subscription.startedAt! },
-                    expiresAt: { stringValue: subscription.expiresAt! },
-                  },
-                },
-              },
-            },
-          }),
-        }
-      );
+      const subsMap = await readJsonStore<Record<string, SubscriptionInfo>>(USER_SUBS_KEY, {});
+      subsMap[targetUid] = subscription;
+      await writeJsonStore(USER_SUBS_KEY, subsMap);
 
-      if (!userUpdateRes.ok) {
-        return NextResponse.json(
-          { ok: false, error: 'تعذر تحديث اشتراك الطالب في قاعدة البيانات.' },
-          { status: 500 }
-        );
-      }
-
-      // Mark request as approved
-      await fetch(
-        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests/${encodeURIComponent(requestId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=activatedDirectly&updateMask.fieldPaths=uid`,
-        {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            fields: {
-              status: { stringValue: 'approved' },
-              activatedDirectly: { booleanValue: true },
-              uid: { stringValue: targetUid },
-            },
-          }),
-        }
+      const updatedReqs = requests.map((r) =>
+        r.id === requestId
+          ? { ...r, status: 'approved', activatedDirectly: true, uid: targetUid }
+          : r
       );
+      await writeJsonStore(REQUESTS_KEY, updatedReqs);
 
       let sentToTelegram = false;
       if (botToken && chatId) {
@@ -274,49 +170,26 @@ export async function POST(req: NextRequest) {
 
     // ── Approve with Activation Code ──────────────────────────────────────
     const code = generateActivationCodeString(planId);
-    const nowIso = now.toISOString();
+    const newCode: ActivationCode = {
+      code,
+      planId: plan.id,
+      durationDays: plan.durationDays || 30,
+      maxUses: 1,
+      usedCount: 0,
+      isActive: true,
+      targetUid: targetUid || undefined,
+      createdAt: now.toISOString(),
+      createdBy: 'المشرف العام',
+      note: `طلب ${requestId}`,
+    };
 
-    await fetch(
-      `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/activation_codes?documentId=${encodeURIComponent(code)}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fields: {
-            code: { stringValue: code },
-            planId: { stringValue: plan.id },
-            durationDays: { integerValue: String(plan.durationDays || 30) },
-            maxUses: { integerValue: '1' },
-            usedCount: { integerValue: '0' },
-            isActive: { booleanValue: true },
-            createdAt: { stringValue: nowIso },
-            createdBy: { stringValue: 'المشرف العام' },
-            note: { stringValue: `طلب ${requestId}` },
-            ...(targetUid ? { targetUid: { stringValue: targetUid } } : {}),
-          },
-        }),
-      }
-    );
+    const existingCodes = await readJsonStore<ActivationCode[]>(CODES_KEY, []);
+    await writeJsonStore(CODES_KEY, [newCode, ...existingCodes]);
 
-    await fetch(
-      `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests/${encodeURIComponent(requestId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=activationCode`,
-      {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fields: {
-            status: { stringValue: 'approved' },
-            activationCode: { stringValue: code },
-          },
-        }),
-      }
+    const updatedReqs = requests.map((r) =>
+      r.id === requestId ? { ...r, status: 'approved', activationCode: code } : r
     );
+    await writeJsonStore(REQUESTS_KEY, updatedReqs);
 
     let sentToTelegram = false;
     if (botToken && chatId) {

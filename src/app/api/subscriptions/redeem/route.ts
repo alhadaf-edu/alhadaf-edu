@@ -1,20 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPlanById } from '@/lib/subscriptions';
-import { SubscriptionInfo, SubscriptionPlanId } from '@/types';
-import {
-  getServiceAccountCredentials,
-  getGoogleAccessToken,
-} from '@/lib/firebaseAdmin';
+import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
+import { ActivationCode, SubscriptionInfo } from '@/types';
 
-function decodeVal(val: any): any {
-  if (!val || typeof val !== 'object') return val;
-  if ('stringValue' in val) return val.stringValue;
-  if ('integerValue' in val) return Number(val.integerValue);
-  if ('doubleValue' in val) return Number(val.doubleValue);
-  if ('booleanValue' in val) return Boolean(val.booleanValue);
-  if ('timestampValue' in val) return val.timestampValue;
-  return undefined;
-}
+export const dynamic = 'force-dynamic';
+
+const CODES_KEY = 'activation_codes';
+const USER_SUBS_KEY = 'user_subscriptions';
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,66 +22,46 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const creds = getServiceAccountCredentials();
-    if (!creds) {
-      return NextResponse.json(
-        { ok: false, error: 'إعدادات الخادم غير مكتملة (مفتاح الخدمة).' },
-        { status: 500 }
-      );
-    }
+    const codes = await readJsonStore<ActivationCode[]>(CODES_KEY, []);
+    const idx = codes.findIndex((c) => c.code === rawCode);
 
-    const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-    const codeDocUrl = `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/activation_codes/${encodeURIComponent(rawCode)}`;
-
-    const codeRes = await fetch(codeDocUrl, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      cache: 'no-store',
-    });
-
-    if (!codeRes.ok) {
+    if (idx === -1) {
       return NextResponse.json(
         { ok: false, error: 'كود التفعيل غير صحيح أو غير موجود.' },
         { status: 404 }
       );
     }
 
-    const codeDoc = await codeRes.json();
-    const fields = codeDoc?.fields || {};
-    const isActive = decodeVal(fields.isActive) ?? true;
-    const usedCount = Number(decodeVal(fields.usedCount) || 0);
-    const maxUses = Number(decodeVal(fields.maxUses) || 1);
-    const planId = (decodeVal(fields.planId) || 'term') as SubscriptionPlanId;
-    const durationDaysField = Number(decodeVal(fields.durationDays) || 0);
-    const targetUid = String(decodeVal(fields.targetUid) || '').trim();
+    const codeData = codes[idx];
 
-    if (!isActive) {
+    if (!codeData.isActive) {
       return NextResponse.json(
         { ok: false, error: 'هذا الكود معطّل حالياً.' },
         { status: 400 }
       );
     }
 
-    if (targetUid && targetUid !== uid) {
+    if (codeData.targetUid && codeData.targetUid !== uid) {
       return NextResponse.json(
         { ok: false, error: 'هذا الكود مخصص لحساب طالب آخر ولا يمكن استخدامه على هذا الحساب.' },
         { status: 403 }
       );
     }
 
-    if (usedCount >= maxUses) {
+    if ((codeData.usedCount || 0) >= (codeData.maxUses || 1)) {
       return NextResponse.json(
         { ok: false, error: 'تم استخدام هذا الكود الحد الأقصى من المرات.' },
         { status: 400 }
       );
     }
 
-    const plan = getPlanById(planId);
-    const durationDays = durationDaysField || plan.durationDays || 30;
+    const plan = getPlanById(codeData.planId);
+    const durationDays = codeData.durationDays || plan.durationDays || 30;
     const now = new Date();
     const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
     const subscription: SubscriptionInfo = {
-      planId,
+      planId: codeData.planId,
       planName: plan.name,
       status: 'active',
       startedAt: now.toISOString(),
@@ -97,52 +69,17 @@ export async function POST(req: NextRequest) {
       activationCode: rawCode,
     };
 
-    // Update code usage count in Firestore
-    await fetch(
-      `${codeDocUrl}?updateMask.fieldPaths=usedCount&updateMask.fieldPaths=lastUsedBy&updateMask.fieldPaths=lastUsedAt`,
-      {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fields: {
-            usedCount: { integerValue: String(usedCount + 1) },
-            lastUsedBy: { stringValue: uid },
-            lastUsedAt: { stringValue: now.toISOString() },
-          },
-        }),
-      }
-    );
+    // Update code usage count
+    codes[idx] = {
+      ...codeData,
+      usedCount: (codeData.usedCount || 0) + 1,
+    };
+    await writeJsonStore(CODES_KEY, codes);
 
-    // Update user profile subscription in Firestore
-    await fetch(
-      `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/users/${encodeURIComponent(uid)}?updateMask.fieldPaths=subscription`,
-      {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fields: {
-            subscription: {
-              mapValue: {
-                fields: {
-                  planId: { stringValue: subscription.planId },
-                  planName: { stringValue: subscription.planName },
-                  status: { stringValue: subscription.status },
-                  startedAt: { stringValue: subscription.startedAt! },
-                  expiresAt: { stringValue: subscription.expiresAt! },
-                  activationCode: { stringValue: rawCode },
-                },
-              },
-            },
-          },
-        }),
-      }
-    );
+    // Save user subscription
+    const subsMap = await readJsonStore<Record<string, SubscriptionInfo>>(USER_SUBS_KEY, {});
+    subsMap[uid] = subscription;
+    await writeJsonStore(USER_SUBS_KEY, subsMap);
 
     // Send confirmation via Telegram Bot if user has telegramId
     const botToken = process.env.TELEGRAM_BOT_TOKEN;

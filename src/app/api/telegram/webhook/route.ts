@@ -4,7 +4,7 @@ import { db } from '@/lib/firebase';
 import { TelegramUser } from '@/types';
 import { signTelegramLoginToken } from '@/lib/telegramAuth';
 import { SUBSCRIPTION_PLANS } from '@/lib/subscriptions';
-import { getServiceAccountCredentials, getGoogleAccessToken } from '@/lib/firebaseAdmin';
+import { readJsonStore, writeJsonStore, uploadRemoteFileToCloudinary } from '@/lib/cloudinaryStore';
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
 
@@ -230,61 +230,46 @@ export async function POST(req: NextRequest) {
       const receiptId = `receipt_${from.id}_${Date.now()}`;
       const userName = `${from.first_name || ''} ${from.last_name || ''}`.trim() || 'طالب';
 
-      const creds = getServiceAccountCredentials();
-      const saveReceiptPromise = creds
-        ? withTimeout(
-            (async () => {
-              try {
-                const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-                await fetch(
-                  `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests?documentId=${encodeURIComponent(receiptId)}`,
-                  {
-                    method: 'POST',
-                    headers: {
-                      Authorization: `Bearer ${accessToken}`,
-                      'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                      fields: {
-                        id: { stringValue: receiptId },
-                        telegramId: { integerValue: String(from.id) },
-                        telegramUsername: { stringValue: from.username || '' },
-                        userName: { stringValue: userName },
-                        chatId: { integerValue: String(chatId) },
-                        fileId: { stringValue: fileId },
-                        fileType: { stringValue: fileType },
-                        caption: { stringValue: message.caption || '' },
-                        status: { stringValue: 'pending_review' },
-                        createdAt: { stringValue: new Date().toISOString() },
-                      },
-                    }),
-                  }
-                );
-              } catch (e) {
-                console.error('Receipt Firestore REST save failed:', e);
-              }
-            })(),
-            4500,
-            undefined
-          )
-        : db
-          ? withTimeout(
-              setDoc(doc(db, 'subscription_requests', receiptId), {
-                id: receiptId,
-                telegramId: from.id,
-                telegramUsername: from.username || null,
-                userName,
-                chatId,
-                fileId,
-                fileType,
-                caption: message.caption || '',
-                status: 'pending_review',
-                createdAt: new Date().toISOString(),
-              }).catch(() => {}),
-              2000,
-              undefined
-            )
-          : Promise.resolve();
+      const saveReceiptToCloudinary = async () => {
+        try {
+          let receiptUrl = '';
+          if (fileId) {
+            const fileRes = await fetch(
+              `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            const fileData = await fileRes.json();
+            const filePath = fileData?.result?.file_path;
+            if (filePath) {
+              const tgUrl = `https://api.telegram.org/file/bot${botToken}/${filePath}`;
+              const uploadedUrl = await uploadRemoteFileToCloudinary(
+                tgUrl,
+                'alhadaf_receipts',
+                fileType === 'photo' ? 'image' : 'raw'
+              );
+              if (uploadedUrl) receiptUrl = uploadedUrl;
+            }
+          }
+
+          const existing = await readJsonStore<any[]>('subscription_requests', []);
+          const newReq = {
+            id: receiptId,
+            telegramId: from.id,
+            telegramUsername: from.username || '',
+            userName,
+            chatId,
+            fileId,
+            fileType,
+            receiptUrl: receiptUrl || undefined,
+            caption: message.caption || '',
+            status: 'pending_review',
+            createdAt: new Date().toISOString(),
+          };
+          await writeJsonStore('subscription_requests', [newReq, ...existing]);
+        } catch (e) {
+          console.error('Receipt Cloudinary save failed:', e);
+        }
+      };
 
       await Promise.all([
         sendTelegramMessage(
@@ -297,7 +282,7 @@ export async function POST(req: NextRequest) {
             ],
           }
         ),
-        saveReceiptPromise,
+        saveReceiptToCloudinary(),
       ]);
 
       return NextResponse.json({ ok: true });

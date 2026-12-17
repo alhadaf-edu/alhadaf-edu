@@ -1241,10 +1241,14 @@ export default function AdminDashboardPage() {
                             )}
                           </td>
                           <td className="px-4 py-3">
-                            {reqItem.fileId ? (
+                            {(reqItem.receiptUrl || reqItem.fileId) ? (
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (reqItem.receiptUrl) {
+                                    setReceiptPreviewUrl(reqItem.receiptUrl);
+                                    return;
+                                  }
                                   const callerEmail = user?.email || profile?.email || '';
                                   setReceiptPreviewUrl(
                                     `/api/admin/telegram-file?fileId=${encodeURIComponent(reqItem.fileId)}&adminEmail=${encodeURIComponent(callerEmail)}`

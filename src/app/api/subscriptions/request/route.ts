@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPlanById } from '@/lib/subscriptions';
+import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
 import { SubscriptionPlanId } from '@/types';
-import {
-  getServiceAccountCredentials,
-  getGoogleAccessToken,
-} from '@/lib/firebaseAdmin';
 
 const BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot').replace(/^@/, '');
+const REQUESTS_KEY = 'subscription_requests';
 
 type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'wepay' | 'instapay';
 
@@ -70,44 +68,24 @@ export async function POST(req: NextRequest) {
     const requestId = `ALH-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const paymentDetails = getProtectedPaymentDetails(methodKey);
 
-    // Save request via Firestore REST API using Service Account (non-blocking with 2.5s timeout)
-    const creds = getServiceAccountCredentials();
-    if (creds) {
-      try {
-        const accessToken = await Promise.race([
-          getGoogleAccessToken(creds.clientEmail, creds.privateKey),
-          new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000)),
-        ]);
-
-        await fetch(
-          `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests?documentId=${encodeURIComponent(requestId)}`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              fields: {
-                id: { stringValue: requestId },
-                uid: { stringValue: uid },
-                userName: { stringValue: userName },
-                phoneNumber: { stringValue: phoneNumber },
-                planId: { stringValue: plan.id },
-                planName: { stringValue: plan.name },
-                paymentMethod: { stringValue: paymentDetails.methodLabel },
-                amountSAR: { integerValue: String(plan.priceSAR) },
-                amountEGP: { integerValue: String(plan.priceEGP) },
-                status: { stringValue: 'pending' },
-                createdAt: { stringValue: new Date().toISOString() },
-              },
-            }),
-            signal: AbortSignal.timeout(2500),
-          }
-        );
-      } catch (err) {
-        console.warn('Firestore REST save request skipped:', err);
-      }
+    try {
+      const existing = await readJsonStore<any[]>(REQUESTS_KEY, []);
+      const newReq = {
+        id: requestId,
+        uid,
+        userName,
+        phoneNumber,
+        planId: plan.id,
+        planName: plan.name,
+        paymentMethod: paymentDetails.methodLabel,
+        amountSAR: plan.priceSAR,
+        amountEGP: plan.priceEGP,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      await writeJsonStore(REQUESTS_KEY, [newReq, ...existing]);
+    } catch (err) {
+      console.warn('Save request warning:', err);
     }
 
     return NextResponse.json({
