@@ -152,7 +152,7 @@ export default function AdminDashboardPage() {
 
   const ALL_USERS_KEY = 'alhadaf_all_users_v1';
 
-  const loadUsers = useCallback(() => {
+  const loadUsers = useCallback(async () => {
     // 1. Instant: load from localStorage first (0ms)
     try {
       const raw = localStorage.getItem(ALL_USERS_KEY);
@@ -160,22 +160,46 @@ export default function AdminDashboardPage() {
       if (cachedList.length > 0) setAllUsers(cachedList);
     } catch {}
 
-    // 2. Background: fetch from Firestore and update
-    if (!db) return;
     setUsersLoading(true);
-    getDocs(collection(db, 'users')).then((querySnapshot) => {
+
+    // 2. Fetch directly from Server Admin API (Firebase Auth + Firestore via Service Account)
+    const callerEmail = user?.email || profile?.email || '';
+    if (isAdmin && callerEmail) {
+      try {
+        const res = await fetch(`/api/admin/users?adminEmail=${encodeURIComponent(callerEmail)}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json();
+        if (res.ok && data?.ok && Array.isArray(data.users)) {
+          setAllUsers(data.users);
+          try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(data.users)); } catch {}
+          setUsersLoading(false);
+          return;
+        }
+      } catch (err) {
+        console.warn('Admin API fetch users warning:', err);
+      }
+    }
+
+    // 3. Fallback: client Firestore fetch
+    if (!db) {
+      setUsersLoading(false);
+      return;
+    }
+    try {
+      const querySnapshot = await getDocs(collection(db, 'users'));
       if (!querySnapshot.empty) {
         const list: UserProfile[] = [];
         querySnapshot.forEach(docSnap => list.push(docSnap.data() as UserProfile));
         setAllUsers(list);
         try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(list)); } catch {}
       }
-    }).catch((err) => {
+    } catch (err) {
       console.warn('Firestore fetch users notice:', err);
-    }).finally(() => {
+    } finally {
       setUsersLoading(false);
-    });
-  }, []);
+    }
+  }, [isAdmin, user?.email, profile?.email]);
 
   useEffect(() => {
     if (isAdmin || isModerator) loadUsers();
@@ -342,9 +366,11 @@ export default function AdminDashboardPage() {
   };
 
   const filteredUsers = allUsers.filter(u => {
+    const q = usersSearch.toLowerCase();
     const matchSearch = usersSearch === '' || 
-      u.displayName?.toLowerCase().includes(usersSearch.toLowerCase()) ||
-      u.email?.toLowerCase().includes(usersSearch.toLowerCase());
+      u.displayName?.toLowerCase().includes(q) ||
+      u.email?.toLowerCase().includes(q) ||
+      u.phoneNumber?.toLowerCase().includes(q);
     const matchRole = usersRoleFilter === 'all' || u.role === usersRoleFilter;
     return matchSearch && matchRole;
   });
@@ -1240,6 +1266,17 @@ export default function AdminDashboardPage() {
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pr-9 pl-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30"
                       />
                     </div>
+
+                    {/* Sync / Refresh from Firebase */}
+                    <button
+                      type="button"
+                      onClick={() => loadUsers()}
+                      disabled={usersLoading}
+                      className="flex items-center gap-1.5 rounded-xl border border-primary-200 dark:border-primary-800 bg-primary-50 dark:bg-primary-950/40 px-3 py-2 text-xs font-bold text-primary-700 dark:text-gold-400 hover:bg-primary-100 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                      <span>{usersLoading ? 'جاري الجلب...' : 'تحديث من Firebase'}</span>
+                    </button>
 
                     {/* Role Filter */}
                     <select
