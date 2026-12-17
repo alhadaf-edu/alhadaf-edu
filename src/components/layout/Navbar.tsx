@@ -244,8 +244,8 @@ export default function Navbar() {
             <span>مكتبة الفيديو</span>
           </Link>
 
-          {/* 6. الاشتراكات (تظهر للطلاب فقط) */}
-          {user && isStudent && (
+          {/* 6. الاشتراكات (تظهر للطلاب والمشرف العام) */}
+          {user && (isStudent || isAdmin) && (
             <Link
               href="/pricing"
               className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
@@ -625,47 +625,49 @@ export default function Navbar() {
               })}
             </div>
 
-            {/* ── المراحل الدراسية والمناهج ── */}
-            <div className="mt-3 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setCurriculumOpen(!curriculumOpen)}
-                className="flex w-full items-center justify-between px-4 py-3 text-right text-xs font-black text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-900"
-              >
-                <span className="flex items-center gap-2">
-                  <GraduationCap className="h-4 w-4 text-[#4F5DE4]" />
-                  المراحل الدراسية في {countryName}
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 text-slate-400 transition-transform ${curriculumOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
+            {/* ── المراحل الدراسية والمناهج (للمشرف فقط) ── */}
+            {canAccessAdmin && (
+              <div className="mt-3 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setCurriculumOpen(!curriculumOpen)}
+                  className="flex w-full items-center justify-between px-4 py-3 text-right text-xs font-black text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-900"
+                >
+                  <span className="flex items-center gap-2">
+                    <GraduationCap className="h-4 w-4 text-[#4F5DE4]" />
+                    المراحل الدراسية في {countryName}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-slate-400 transition-transform ${curriculumOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
 
-              {curriculumOpen && (
-                <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                    {stages.map((stage) => (
-                      <Link
-                        key={stage.id}
-                        href={`/curriculum?stage=${stage.id}`}
-                        onClick={() => setMenuOpen(false)}
-                        className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
-                      >
-                        <span>{stage.name}</span>
-                        <span className="text-[10px] text-slate-400">{stage.gradesCount} صفوف</span>
-                      </Link>
-                    ))}
+                {curriculumOpen && (
+                  <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      {stages.map((stage) => (
+                        <Link
+                          key={stage.id}
+                          href={`/curriculum?stage=${stage.id}`}
+                          onClick={() => setMenuOpen(false)}
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+                        >
+                          <span>{stage.name}</span>
+                          <span className="text-[10px] text-slate-400">{stage.gradesCount} صفوف</span>
+                        </Link>
+                      ))}
+                    </div>
+                    <Link
+                      href="/curriculum"
+                      onClick={() => setMenuOpen(false)}
+                      className="mt-2 flex items-center justify-center rounded-xl bg-[#4F5DE4] px-4 py-2 text-xs font-bold text-white hover:bg-[#3d49cb]"
+                    >
+                      عرض جميع المناهج
+                    </Link>
                   </div>
-                  <Link
-                    href="/curriculum"
-                    onClick={() => setMenuOpen(false)}
-                    className="mt-2 flex items-center justify-center rounded-xl bg-[#4F5DE4] px-4 py-2 text-xs font-bold text-white hover:bg-[#3d49cb]"
-                  >
-                    عرض جميع المناهج
-                  </Link>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* ── تبديل الدولة (يظهر للمشرفين فقط في التيليفون أيضاً) ── */}
             {canAccessAdmin && (
@@ -729,7 +731,7 @@ export default function Navbar() {
               </Link>
             )}
 
-            {user && isStudent && (
+            {user && (isStudent || isAdmin) && (
               <Link
                 href="/pricing"
                 onClick={() => setMenuOpen(false)}

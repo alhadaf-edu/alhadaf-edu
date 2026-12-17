@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { SUBSCRIPTION_PLANS, hasActiveSubscription } from '@/lib/subscriptions';
+import { SUBSCRIPTION_PLANS, SubscriptionPlan, hasActiveSubscription } from '@/lib/subscriptions';
 import { SubscriptionPlanId } from '@/types';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import {
@@ -40,7 +40,19 @@ export default function PricingPage() {
   const { user, profile, isStudent, isTeacher, isAdmin, loading: authLoading, updateUserProfile } = useAuth();
   const isSubscribed = hasActiveSubscription(profile);
 
+  const [plans, setPlans] = useState<SubscriptionPlan[]>(SUBSCRIPTION_PLANS);
   const [codeInput, setCodeInput] = useState('');
+
+  useEffect(() => {
+    fetch('/api/plans', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok && Array.isArray(d.plans) && d.plans.length > 0) {
+          setPlans(d.plans);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [redeeming, setRedeeming] = useState(false);
   const [redeemSuccess, setRedeemSuccess] = useState('');
   const [redeemError, setRedeemError] = useState('');
@@ -61,8 +73,8 @@ export default function PricingPage() {
     );
   }
 
-  // Restrict Subscriptions Page to Students Only
-  if (user && !isStudent) {
+  // Restrict Subscriptions Page to Students & Super Admin Only
+  if (user && !isStudent && !isAdmin) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
         <div className="max-w-md w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center shadow-xl space-y-4">
@@ -71,10 +83,10 @@ export default function PricingPage() {
             صفحة الاشتراكات مخصصة للطلاب فقط
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            أنت مسجل حالياً بحساب {isAdmin ? 'مشرف' : isTeacher ? 'معلم' : 'إدارة'}، ولا تحتاج إلى اشتراك لتصفح المنصة.
+            أنت مسجل حالياً بحساب {isTeacher ? 'معلم' : 'إدارة'}، ولا تحتاج إلى اشتراك لتصفح المنصة.
           </p>
           <Link
-            href={isAdmin ? '/admin' : isTeacher ? '/teacher' : '/curriculum'}
+            href={isTeacher ? '/teacher' : '/curriculum'}
             className="inline-flex items-center justify-center rounded-xl bg-primary-600 hover:bg-primary-700 text-white px-5 py-2.5 text-xs font-bold transition-colors"
           >
             العودة إلى لوحتك
@@ -292,9 +304,24 @@ export default function PricingPage() {
           </div>
         </div>
 
+        {/* Admin Quick Action */}
+        {isAdmin && (
+          <div className="rounded-2xl border border-gold-500/40 bg-amber-50 dark:bg-amber-950/30 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <p className="text-xs font-bold text-amber-800 dark:text-gold-300">
+              👑 أنت تتصفح كمشرف عام: يمكنك تعديل الأسعار أو إضافة باقات جديدة ومراجعة الإيصالات من لوحة الإدارة.
+            </p>
+            <Link
+              href="/admin?tab=subscriptions"
+              className="rounded-xl bg-gold-500 hover:bg-gold-600 text-slate-950 px-4 py-2 text-xs font-black shadow shrink-0"
+            >
+              إدارة الباقات والإيصالات
+            </Link>
+          </div>
+        )}
+
         {/* Plans Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {SUBSCRIPTION_PLANS.map((plan) => {
+          {plans.map((plan) => {
             const isCurrent = profile?.subscription?.planId === plan.id && isSubscribed;
 
             return (

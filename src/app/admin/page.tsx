@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import { STAGES, SUBJECTS, ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId } from '@/types';
-import { SUBSCRIPTION_PLANS, generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
+import { SUBSCRIPTION_PLANS, SubscriptionPlan, generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { db } from '@/lib/firebase';
@@ -99,6 +99,104 @@ export default function AdminDashboardPage() {
   const [generatingCode, setGeneratingCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState('');
 
+  // Subscription Requests & Receipts State
+  const [subRequests, setSubRequests] = useState<any[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
+  const [requestActionNotice, setRequestActionNotice] = useState('');
+
+  // Dynamic Plans Editor State
+  const [editablePlans, setEditablePlans] = useState<SubscriptionPlan[]>(SUBSCRIPTION_PLANS);
+  const [savingPlans, setSavingPlans] = useState(false);
+  const [plansSavedMsg, setPlansSavedMsg] = useState('');
+
+  // Read ?tab=subscriptions query param
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get('tab');
+      if (t === 'subscriptions') setActiveTab('subscriptions');
+    }
+  }, []);
+
+  const fetchSubscriptionRequests = useCallback(async () => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    setRequestsLoading(true);
+    try {
+      const res = await fetch(`/api/admin/subscription-requests?adminEmail=${encodeURIComponent(callerEmail)}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.requests)) {
+        setSubRequests(data.requests);
+      }
+    } catch {} finally {
+      setRequestsLoading(false);
+    }
+  }, [user?.email, profile?.email]);
+
+  const fetchEditablePlans = useCallback(async () => {
+    try {
+      const res = await fetch('/api/plans', { cache: 'no-store' });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.plans)) {
+        setEditablePlans(data.plans);
+      }
+    } catch {}
+  }, []);
+
+  const handleRequestAction = async (reqItem: any, action: 'approve' | 'reject') => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    try {
+      const res = await fetch('/api/admin/subscription-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminEmail: callerEmail,
+          requestId: reqItem.id,
+          action,
+          planId: reqItem.planId || 'term',
+          chatId: reqItem.chatId,
+          telegramId: reqItem.telegramId,
+        }),
+      });
+      const data = await res.json();
+      if (data?.ok) {
+        setRequestActionNotice(
+          action === 'approve'
+            ? `✅ تمت الموافقة وتوليد الكود: ${data.code}${data.sentToTelegram ? ' (تم إرساله للطالب على تيليجرام!)' : ''}`
+            : 'تم رفض الطلب.'
+        );
+        setTimeout(() => setRequestActionNotice(''), 6000);
+        fetchSubscriptionRequests();
+        fetchActivationCodes();
+      }
+    } catch {}
+  };
+
+  const handleSavePlans = async () => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    setSavingPlans(true);
+    setPlansSavedMsg('');
+    try {
+      const res = await fetch('/api/plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminEmail: callerEmail, plans: editablePlans }),
+      });
+      const data = await res.json();
+      if (data?.ok) {
+        setPlansSavedMsg('✅ تم حفظ الباقات وتحديث صفحة الاشتراكات بنجاح!');
+        setTimeout(() => setPlansSavedMsg(''), 4000);
+      }
+    } finally {
+      setSavingPlans(false);
+    }
+  };
+
   const fetchActivationCodes = useCallback(async () => {
     if (!db) return;
     try {
@@ -113,8 +211,10 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     if (activeTab === 'subscriptions' && isAdmin) {
       fetchActivationCodes();
+      fetchSubscriptionRequests();
+      fetchEditablePlans();
     }
-  }, [activeTab, isAdmin, fetchActivationCodes]);
+  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans]);
 
   const handleGenerateCode = async () => {
     if (!db) return;
@@ -1027,6 +1127,304 @@ export default function AdminDashboardPage() {
         {/* ─── TAB 5.5: SUBSCRIPTIONS & ACTIVATION CODES ─── */}
         {activeTab === 'subscriptions' && isAdmin && (
           <div className="space-y-6">
+            {/* 1. Subscription Requests & Payment Receipts */}
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+              <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileText className="h-5 w-5 text-[#24A1DE]" />
+                    <span>طلبات الاشتراك وإيصالات الدفع ({subRequests.length})</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    راجع الإيصالات المرسلة عبر بوت تيليجرام ووافق عليها لإرسال كود التفعيل للطالب تلقائياً.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchSubscriptionRequests()}
+                  disabled={requestsLoading}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${requestsLoading ? 'animate-spin' : ''}`} />
+                  <span>تحديث الطلبات</span>
+                </button>
+              </div>
+
+              {requestActionNotice && (
+                <div className="m-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  {requestActionNotice}
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">الطالب</th>
+                      <th className="px-4 py-3 font-bold">الباقة / الملاحظة</th>
+                      <th className="px-4 py-3 font-bold">الإيصال</th>
+                      <th className="px-4 py-3 font-bold">الحالة</th>
+                      <th className="px-4 py-3 font-bold">إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {subRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                          لا توجد طلبات اشتراك أو إيصالات مرسلة حتى الآن.
+                        </td>
+                      </tr>
+                    ) : (
+                      subRequests.map((reqItem) => (
+                        <tr key={reqItem.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-900 dark:text-white">{reqItem.userName || 'طالب'}</p>
+                            <p className="text-[11px] text-slate-500" dir="ltr">
+                              {reqItem.phoneNumber || (reqItem.telegramUsername ? `@${reqItem.telegramUsername}` : `TG:${reqItem.telegramId || '—'}`)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-primary-600 dark:text-gold-400">
+                              {reqItem.planName || reqItem.paymentMethod || 'طلب اشتراك / إيصال'}
+                            </p>
+                            {reqItem.caption && (
+                              <p className="text-[11px] text-slate-500">{reqItem.caption}</p>
+                            )}
+                            {reqItem.activationCode && (
+                              <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400" dir="ltr">
+                                {reqItem.activationCode}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            {reqItem.fileId ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const callerEmail = user?.email || profile?.email || '';
+                                  setReceiptPreviewUrl(
+                                    `/api/admin/telegram-file?fileId=${encodeURIComponent(reqItem.fileId)}&adminEmail=${encodeURIComponent(callerEmail)}`
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#24A1DE]/15 text-[#24A1DE] hover:bg-[#24A1DE]/25 px-3 py-1.5 text-[11px] font-bold"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>عرض الإيصال</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                              reqItem.status === 'approved'
+                                ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                                : reqItem.status === 'rejected'
+                                  ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
+                                  : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-gold-400'
+                            }`}>
+                              {reqItem.status === 'approved' ? 'مقبول' : reqItem.status === 'rejected' ? 'مرفوض' : 'بانتظار المراجعة'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 flex items-center gap-1.5">
+                            {reqItem.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestAction(reqItem, 'approve')}
+                                className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                              >
+                                موافقة وإرسال كود
+                              </button>
+                            )}
+                            {reqItem.status !== 'rejected' && reqItem.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestAction(reqItem, 'reject')}
+                                className="rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 px-2.5 py-1 text-[11px] font-bold"
+                              >
+                                رفض
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Receipt Modal */}
+            {receiptPreviewUrl && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+                onClick={() => setReceiptPreviewUrl('')}
+              >
+                <div
+                  className="max-w-lg w-full rounded-3xl bg-white dark:bg-slate-900 p-4 space-y-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white">صورة الإيصال المرسل عبر البوت</h4>
+                    <button type="button" onClick={() => setReceiptPreviewUrl('')} className="text-slate-400 hover:text-slate-600">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <img
+                    src={receiptPreviewUrl}
+                    alt="إيصال الدفع"
+                    className="w-full max-h-[70vh] object-contain rounded-2xl border border-slate-200 dark:border-slate-800"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 2. Manage Subscription Plans (Add / Edit / Delete) */}
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <Sliders className="h-5 w-5 text-primary-500" />
+                    <span>إدارة وتعديل باقات الاشتراك</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    عدّل الأسعار والمدد والمميزات أو أضف باقة جديدة لتظهر فوراً للطلاب في صفحة الاشتراكات.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditablePlans((prev) => [
+                      ...prev,
+                      {
+                        id: 'monthly',
+                        name: 'باقة جديدة',
+                        priceSAR: 99,
+                        priceEGP: 300,
+                        durationDays: 60,
+                        periodLabel: 'شهران (60 يوماً)',
+                        description: 'وصف الباقة الجديدة',
+                        features: ['فتح جميع الدروس والاختبارات'],
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white px-4 py-2 text-xs font-bold"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>إضافة باقة</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {editablePlans.map((plan, idx) => (
+                  <div key={idx} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={plan.name}
+                        onChange={(e) => {
+                          const next = [...editablePlans];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setEditablePlans(next);
+                        }}
+                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs font-black text-slate-900 dark:text-white"
+                      />
+                      {plan.id !== 'free' && (
+                        <button
+                          type="button"
+                          onClick={() => setEditablePlans((prev) => prev.filter((_, i) => i !== idx))}
+                          className="text-rose-500 hover:text-rose-600 p-1"
+                          title="حذف الباقة"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">السعر (ر.س)</label>
+                        <input
+                          type="number"
+                          value={plan.priceSAR}
+                          onChange={(e) => {
+                            const next = [...editablePlans];
+                            next[idx] = { ...next[idx], priceSAR: Number(e.target.value) };
+                            setEditablePlans(next);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">السعر (ج.م)</label>
+                        <input
+                          type="number"
+                          value={plan.priceEGP}
+                          onChange={(e) => {
+                            const next = [...editablePlans];
+                            next[idx] = { ...next[idx], priceEGP: Number(e.target.value) };
+                            setEditablePlans(next);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">المدة (أيام)</label>
+                        <input
+                          type="number"
+                          value={plan.durationDays}
+                          onChange={(e) => {
+                            const next = [...editablePlans];
+                            next[idx] = { ...next[idx], durationDays: Number(e.target.value) };
+                            setEditablePlans(next);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={plan.periodLabel}
+                      onChange={(e) => {
+                        const next = [...editablePlans];
+                        next[idx] = { ...next[idx], periodLabel: e.target.value };
+                        setEditablePlans(next);
+                      }}
+                      placeholder="تسمية المدة (مثال: شهرياً)"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-xs text-slate-900 dark:text-white"
+                    />
+
+                    <textarea
+                      rows={2}
+                      value={plan.features.join('\n')}
+                      onChange={(e) => {
+                        const next = [...editablePlans];
+                        next[idx] = { ...next[idx], features: e.target.value.split('\n') };
+                        setEditablePlans(next);
+                      }}
+                      placeholder="مميزات الباقة (كل ميزة في سطر)"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-[11px] text-slate-700 dark:text-slate-200"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleSavePlans}
+                  disabled={savingPlans}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-xs font-bold shadow"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{savingPlans ? 'جاري الحفظ...' : 'حفظ تعديلات الباقات'}</span>
+                </button>
+                {plansSavedMsg && <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{plansSavedMsg}</span>}
+              </div>
+            </div>
+
+            {/* 3. Generate Activation Codes */}
             <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
               <div>
                 <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">

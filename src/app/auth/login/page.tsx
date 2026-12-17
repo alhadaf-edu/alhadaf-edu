@@ -105,7 +105,7 @@ export default function LoginPage() {
                 <input
                   type="text"
                   required
-                  placeholder="+966566010888 أو name@example.com"
+                  placeholder="+966500000000 أو name@example.com"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 py-2.5 pr-10 pl-3 text-xs text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none"

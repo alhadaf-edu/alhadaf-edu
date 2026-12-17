@@ -408,7 +408,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resolvedAuthEmail = localMatch.authEmail || localMatch.email || '';
     }
 
-    // 2. Query Firestore if not resolved yet
+    // 2. Resolve via server API (uses Firebase Admin Service Account to look up phoneDigits/phoneNumber)
+    if (!resolvedAuthEmail) {
+      try {
+        const res = await fetch('/api/auth/resolve-identifier', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier: clean }),
+        });
+        const data = await res.json();
+        if (data?.authEmail) {
+          resolvedAuthEmail = data.authEmail;
+        }
+      } catch {}
+    }
+
+    // 3. Fallback client Firestore query
     if (!resolvedAuthEmail && db) {
       try {
         const q = query(collection(db, 'users'), where('phoneDigits', '==', digits));
