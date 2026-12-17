@@ -393,6 +393,13 @@ export default function TeacherDashboardPage() {
                 <HelpCircle className="h-4 w-4" />
                 <span>إنشاء اختبار</span>
               </button>
+              <Link
+                href="/live-classes"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 text-xs font-black shadow transition-all"
+              >
+                <Video className="h-4 w-4" />
+                <span>إدارة الحصص المباشرة</span>
+              </Link>
             </div>
           </div>
 

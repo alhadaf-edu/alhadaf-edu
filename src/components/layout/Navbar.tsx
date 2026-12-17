@@ -139,7 +139,6 @@ export default function Navbar() {
   /* ─── All links for mobile drawer with dark mode icon colors ─── */
   const mobileMenuLinks = [
     { name: 'الرئيسية',         href: '/',             icon: null,          color: 'text-[#4F5DE4] dark:text-[#aab5f5]', highlight: false },
-    { name: 'الحصص المباشرة',   href: '/live-classes', icon: Radio,         color: 'text-red-600 dark:text-red-400',     highlight: true  },
     ...(!isRestrictedStudent ? [{ name: 'المناهج الدراسية', href: '/curriculum', icon: GraduationCap, color: 'text-indigo-600 dark:text-indigo-400', highlight: false }] : []),
     { name: 'المعلمون',         href: '/teachers',     icon: BookOpenCheck, color: 'text-emerald-600 dark:text-emerald-400', highlight: false },
     { name: 'البريد والإشعارات', href: '/inbox',       icon: Bell,          color: 'text-amber-600 dark:text-amber-400', highlight: false },
@@ -226,20 +225,7 @@ export default function Navbar() {
             </Link>
           )}
 
-          {/* 3. 🔴 الحصص المباشرة */}
-          <Link
-            href="/live-classes"
-            className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
-              isActive('/live-classes')
-                ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50 shadow-xs'
-                : 'text-red-600 dark:text-red-400 border-transparent hover:border-red-200 dark:hover:border-red-900/40 hover:bg-red-50/60 dark:hover:bg-red-950/20'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5 xl:h-4 xl:w-4 shrink-0 animate-pulse text-red-600 dark:text-red-400" />
-            <span>الحصص المباشرة</span>
-          </Link>
-
-          {/* 4. بنك الاختبارات */}
+          {/* 3. بنك الاختبارات */}
           <Link
             href="/quizzes"
             className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${

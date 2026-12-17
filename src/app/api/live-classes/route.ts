@@ -1,10 +1,78 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { canManageLiveClass, canAccessCountry, normalizeRole, getUserCountry } from '@/lib/rbac';
-import { LiveClass, CountryCode } from '@/types';
+import { BookingRequest, LiveClass, CountryCode } from '@/types';
 import { db } from '@/lib/firebase';
 import { collection, doc, setDoc, getDoc, getDocs, deleteDoc } from 'firebase/firestore';
+import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
+import { sendPlatformAndTelegramNotification } from '@/lib/notify';
+import { getServiceAccountCredentials, getGoogleAccessToken } from '@/lib/firebaseAdmin';
 
 export const dynamic = 'force-dynamic';
+
+const LIVE_CLASSES_STORE_KEY = 'live_classes_store';
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
+
+async function notifyStudentsAboutLiveClass(liveClass: LiveClass): Promise<number> {
+  const recipients = new Map<string, number | undefined>();
+
+  // 1. Students who have bookings with this teacher
+  const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
+  for (const b of bookings) {
+    if (b.status === 'rejected') continue;
+    if (b.teacherUid === liveClass.supervisorId || liveClass.supervisorId === 'admin') {
+      if (b.studentUid) {
+        recipients.set(b.studentUid, b.studentTelegramId);
+      }
+    }
+  }
+
+  // 2. Also include registered Telegram users from Firebase Auth so students get notified
+  const creds = getServiceAccountCredentials();
+  if (creds) {
+    try {
+      const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+      const authRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/projects/${creds.projectId}/accounts:batchGet?maxResults=500`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+      );
+      if (authRes.ok) {
+        const authData = await authRes.json();
+        const accounts = Array.isArray(authData?.users) ? authData.users : [];
+        for (const acc of accounts) {
+          const email = String(acc?.email || '');
+          const uid = String(acc?.localId || '');
+          if (!uid || uid === liveClass.supervisorId) continue;
+          const tgMatch = email.match(/^tg_(\d+)@/);
+          const tgId = tgMatch ? Number(tgMatch[1]) : undefined;
+          if (!recipients.has(uid)) {
+            recipients.set(uid, tgId);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const classUrl = `${SITE_URL}/live-classes/${liveClass.id}`;
+  const formattedDate = new Date(liveClass.scheduledAt).toLocaleString('ar-EG', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+
+  const tasks: Promise<void>[] = [];
+  for (const [uid, tgId] of Array.from(recipients.entries())) {
+    tasks.push(
+      sendPlatformAndTelegramNotification({
+        userId: uid,
+        telegramId: tgId,
+        title: `🎥 حصة مباشرة: ${liveClass.title}`,
+        body: `أعلن المعلم <b>${liveClass.supervisorName}</b> عن حصة مباشرة في مادة <b>${liveClass.subjectName}</b>.\n📅 الموعد: <b>${formattedDate}</b>\n🔗 رابط دخول الحصة:\n${classUrl}`,
+        link: `/live-classes/${liveClass.id}`,
+      })
+    );
+  }
+  await Promise.allSettled(tasks);
+  return recipients.size;
+}
 
 // Resilient in-memory persistence across serverless invocations
 declare global {
@@ -60,20 +128,18 @@ export async function GET(req: NextRequest) {
       effectiveCountry = userCountry;
     }
 
-    // Always try Firestore first (most up-to-date across all devices)
-    let liveClasses: LiveClass[] = [];
+    // Always try Cloudinary store first (persistent across serverless cold starts), then memory/Firestore
+    let liveClasses: LiveClass[] = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
 
-    if (db) {
+    if (liveClasses.length === 0 && db) {
       const firestoreFetch = async () => {
         const list: LiveClass[] = [];
         const classesRef = collection(db, 'live_classes');
         const snap = await getDocs(classesRef);
         snap.forEach((docSnap) => {
           const item = docSnap.data() as LiveClass;
-          // Skip records marked as deleted in Firestore
           if ((item as any).isDeleted || deletedClasses.has(item.id)) return;
           list.push(item);
-          // Sync back to memory for future requests
           const idx = memoryClasses.findIndex(m => m.id === item.id);
           if (idx >= 0) { memoryClasses[idx] = item; }
           else { memoryClasses.push(item); }
@@ -85,10 +151,9 @@ export async function GET(req: NextRequest) {
       if (firestoreList.length > 0) {
         liveClasses = firestoreList;
       } else {
-        // Fallback to memory if Firestore timed out
         liveClasses = [...memoryClasses];
       }
-    } else {
+    } else if (liveClasses.length === 0) {
       liveClasses = [...memoryClasses];
     }
 
@@ -191,13 +256,17 @@ export async function POST(req: NextRequest) {
       updatedAt: new Date().toISOString(),
     };
 
-    // 1. Immediately store in server memory
+    // 1. Store in server memory + persistent Cloudinary store
     const existingIdx = memoryClasses.findIndex(m => m.id === newClass.id);
     if (existingIdx >= 0) {
       memoryClasses[existingIdx] = newClass;
     } else {
       memoryClasses.unshift(newClass);
     }
+
+    const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+    const storedFiltered = stored.filter(m => m.id !== newClass.id);
+    await writeJsonStore(LIVE_CLASSES_STORE_KEY, [newClass, ...storedFiltered]);
 
     // 2. Non-blocking background Firestore sync
     if (db) {
@@ -206,10 +275,17 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // 3. Optionally notify students immediately with the live class link
+    let notifiedCount = 0;
+    if (body?.notifyStudents) {
+      notifiedCount = await notifyStudentsAboutLiveClass(newClass);
+    }
+
     return NextResponse.json({
       success: true,
       message: 'تم جدولة الحصة الافتراضية بنجاح!',
-      liveClass: newClass
+      liveClass: newClass,
+      notifiedCount,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'حدث خطأ أثناء إنشاء الحصة' }, { status: 500 });
@@ -222,11 +298,27 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
-    const { id, classId, status, updates } = body;
+    const { id, classId, status, updates, action } = body;
     const targetId = id || classId;
 
     if (!targetId) {
       return NextResponse.json({ error: 'معرف الحصة مطلوب.' }, { status: 400 });
+    }
+
+    const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+    const storedItem = stored.find((m) => m.id === targetId);
+
+    if (action === 'notify_students') {
+      const targetClass = storedItem || memoryClasses.find((m) => m.id === targetId);
+      if (!targetClass) {
+        return NextResponse.json({ error: 'الحصة غير موجودة.' }, { status: 404 });
+      }
+      const notifiedCount = await notifyStudentsAboutLiveClass(targetClass);
+      return NextResponse.json({
+        success: true,
+        notifiedCount,
+        message: 'تم إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام!',
+      });
     }
 
     const itemIdx = memoryClasses.findIndex(m => m.id === targetId);
@@ -240,6 +332,18 @@ export async function PUT(req: NextRequest) {
         updatedAt: new Date().toISOString()
       };
       updatedClass = memoryClasses[itemIdx];
+    } else if (storedItem) {
+      updatedClass = {
+        ...storedItem,
+        ...(updates || {}),
+        ...(status ? { status } : {}),
+        updatedAt: new Date().toISOString()
+      };
+    }
+
+    if (updatedClass) {
+      const nextStored = stored.map((m) => (m.id === targetId ? updatedClass! : m));
+      await writeJsonStore(LIVE_CLASSES_STORE_KEY, nextStored);
     }
 
     if (db) {
@@ -275,6 +379,7 @@ export async function DELETE(req: NextRequest) {
       const allIds = memoryClasses.map(c => c.id);
       allIds.forEach(cid => deletedClasses.add(cid));
       memoryClasses.splice(0, memoryClasses.length); // clear array in place
+      await writeJsonStore(LIVE_CLASSES_STORE_KEY, []);
 
       if (db) {
         const classesRef = collection(db, 'live_classes');
@@ -303,6 +408,9 @@ export async function DELETE(req: NextRequest) {
     deletedClasses.add(id);
     const idx = memoryClasses.findIndex(m => m.id === id);
     if (idx >= 0) memoryClasses.splice(idx, 1);
+
+    const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+    await writeJsonStore(LIVE_CLASSES_STORE_KEY, stored.filter((m) => m.id !== id));
 
     if (db) {
       deleteDoc(doc(db, 'live_classes', id)).catch(() => {});

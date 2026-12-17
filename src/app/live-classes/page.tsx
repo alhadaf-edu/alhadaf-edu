@@ -26,7 +26,8 @@ import {
   Share2,
   Lock,
   Copy,
-  Check
+  Check,
+  Send
 } from 'lucide-react';
 import Link from 'next/link';
 import IslamicPattern from '@/components/layout/IslamicPattern';
@@ -55,7 +56,7 @@ function resolveClassStatus(item: LiveClass): 'live' | 'scheduled' | 'ended' {
 }
 
 export default function LiveClassesPage() {
-  const { user, profile, isSuperAdmin, isCountrySupervisor, isStudent, userCountry } = useAuth();
+  const { user, profile, isSuperAdmin, isCountrySupervisor, isTeacher, isStudent, userCountry } = useAuth();
 
   // State
   const [classes, setClasses] = useState<LiveClass[]>([]);
@@ -328,7 +329,8 @@ export default function LiveClassesPage() {
           creatorName: newClassItem.supervisorName,
           creatorEmail: newClassItem.supervisorEmail,
           creatorRole: profile?.role || 'COUNTRY_SUPERVISOR',
-          creatorCountry: userCountry || formCountry
+          creatorCountry: userCountry || formCountry,
+          notifyStudents: true
         })
       }).catch(err => console.warn('Background sync note:', err));
     } catch (err) {
@@ -365,10 +367,11 @@ export default function LiveClassesPage() {
   const canUserManageClass = (item: LiveClass) => {
     if (isSuperAdmin) return true;
     if (isCountrySupervisor && (userCountry === item.countryId || profile?.assignedCountry === item.countryId)) return true;
+    if (isTeacher && (item.supervisorId === user?.uid || userCountry === item.countryId)) return true;
     return false;
   };
 
-  const isSupervisorOrAdmin = isSuperAdmin || isCountrySupervisor;
+  const isSupervisorOrAdmin = isSuperAdmin || isCountrySupervisor || isTeacher;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-10 px-4 sm:px-6 lg:px-8 relative overflow-hidden" dir="rtl">
@@ -750,6 +753,26 @@ export default function LiveClassesPage() {
 
                       {canManage && (
                         <>
+                          <button
+                            onClick={async () => {
+                              try {
+                                const res = await fetch('/api/live-classes', {
+                                  method: 'PUT',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ id: item.id, action: 'notify_students' }),
+                                });
+                                const d = await res.json();
+                                if (d?.success) {
+                                  showToast('تم إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام!');
+                                }
+                              } catch {}
+                            }}
+                            className="py-1.5 px-3 rounded-xl bg-[#4F5DE4]/20 hover:bg-[#4F5DE4]/30 text-[#aab5f5] text-xs font-semibold border border-[#4F5DE4]/30 transition-colors inline-flex items-center gap-1"
+                            title="إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>إرسال للطلاب</span>
+                          </button>
                           {isScheduled && (
                             <button
                               onClick={() => handleStatusChange(item.id, 'live')}

@@ -101,11 +101,15 @@ export function canManageLiveClass(
 ): { allowed: boolean; reason?: string } {
   const normRole = normalizeRole(user.role, user.email);
 
-  if (normRole === 'STUDENT' || normRole === 'TEACHER') {
+  if (normRole === 'STUDENT') {
     return {
       allowed: false,
-      reason: 'عذراً، إدارة الحصص المباشرة متاحة فقط للمشرفين.'
+      reason: 'عذراً، إدارة الحصص المباشرة متاحة فقط للمعلمين والمشرفين.'
     };
+  }
+
+  if (normRole === 'TEACHER') {
+    return { allowed: true };
   }
 
   if (normRole === 'SUPER_ADMIN') {
