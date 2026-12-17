@@ -7,6 +7,7 @@ import { getStagesForCountry, getGradesForCountry, getSubjectsForCountry, ARAB_C
 import { useLessons } from '@/context/LessonsContext';
 import { useAuth } from '@/context/AuthContext';
 import LessonCard from '@/components/common/LessonCard';
+import SuggestedTeachers from '@/components/home/SuggestedTeachers';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import { BookOpen, GraduationCap, Globe2, Sparkles } from 'lucide-react';
 import { StageType, CountryCode } from '@/types';
@@ -181,6 +182,9 @@ function CurriculumPageInner() {
             </p>
           </div>
         </div>
+
+        {/* Suggested Teachers for Student's Country */}
+        <SuggestedTeachers />
 
         {/* Lessons Grid */}
         {filteredLessons.length > 0 ? (

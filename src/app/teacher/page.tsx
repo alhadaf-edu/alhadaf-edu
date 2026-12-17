@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
-import { CountryCode, Lesson, Question, Quiz, StageType } from '@/types';
+import { BookingRequest, CountryCode, DirectMessage, Lesson, Question, Quiz, StageType, TeacherDemoVideo, TeacherPost } from '@/types';
 import IslamicPattern from '@/components/layout/IslamicPattern';
 import {
   BookOpenCheck,
@@ -22,19 +22,82 @@ import {
   Lock,
   Sparkles,
   Clock,
+  Calendar,
+  User,
+  MessageSquare,
+  Send,
 } from 'lucide-react';
 
 export default function TeacherDashboardPage() {
   const { user, profile, isTeacher, isAdmin, loading: authLoading } = useAuth();
   const { lessons, quizzes, addLesson, deleteLesson, addQuiz, deleteQuiz } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'lessons' | 'quizzes'>('lessons');
+  const [activeTab, setActiveTab] = useState<'lessons' | 'quizzes' | 'posts' | 'bookings' | 'profile'>('lessons');
   const [notice, setNotice] = useState('');
 
   // Teacher's locked country
   const teacherCountry: CountryCode = (profile?.country || 'sa') as CountryCode;
   const countryInfo = ARAB_COUNTRIES.find((c) => c.code === teacherCountry) || ARAB_COUNTRIES[0];
   const stages = getStagesForCountry(teacherCountry);
+
+  // Teacher Public Profile State
+  const [bio, setBio] = useState('');
+  const [subjectsText, setSubjectsText] = useState('');
+  const [experienceYears, setExperienceYears] = useState(3);
+  const [sessionPriceSAR, setSessionPriceSAR] = useState(60);
+  const [sessionPriceEGP, setSessionPriceEGP] = useState(180);
+  const [demoVideos, setDemoVideos] = useState<TeacherDemoVideo[]>([]);
+  const [demoTitle, setDemoTitle] = useState('');
+  const [demoUrl, setDemoUrl] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Bookings & Direct Chat State
+  const [bookings, setBookings] = useState<BookingRequest[]>([]);
+  const [scheduleDateMap, setScheduleDateMap] = useState<Record<string, string>>({});
+  const [meetingUrlMap, setMeetingUrlMap] = useState<Record<string, string>>({});
+  const [teacherNoteMap, setTeacherNoteMap] = useState<Record<string, string>>({});
+  const [activeChatBookingId, setActiveChatBookingId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+
+  // Teacher LinkedIn-style Educational Posts State
+  const [posts, setPosts] = useState<TeacherPost[]>([]);
+  const [postContent, setPostContent] = useState('');
+  const [postYoutubeUrl, setPostYoutubeUrl] = useState('');
+  const [postVisibility, setPostVisibility] = useState<'public' | 'private'>('public');
+  const [publishingPost, setPublishingPost] = useState(false);
+
+  const loadTeacherData = useCallback(async () => {
+    if (!profile?.uid) return;
+    try {
+      const [tRes, bRes, pRes] = await Promise.all([
+        fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
+        fetch(`/api/bookings?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
+        fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
+      ]);
+      const [tData, bData, pData] = await Promise.all([tRes.json(), bRes.json(), pRes.json()]);
+      if (tData?.ok && tData?.teacher) {
+        setBio(tData.teacher.bio || '');
+        setSubjectsText((tData.teacher.subjects || []).join('، '));
+        setExperienceYears(tData.teacher.experienceYears || 3);
+        setSessionPriceSAR(tData.teacher.sessionPriceSAR || 60);
+        setSessionPriceEGP(tData.teacher.sessionPriceEGP || 180);
+        setDemoVideos(tData.teacher.demoVideos || []);
+      }
+      if (bData?.ok && Array.isArray(bData.bookings)) {
+        setBookings(bData.bookings);
+      }
+      if (pData?.ok && Array.isArray(pData.posts)) {
+        setPosts(pData.posts);
+      }
+    } catch {}
+  }, [profile?.uid]);
+
+  useEffect(() => {
+    if (profile?.uid && (isTeacher || isAdmin)) {
+      loadTeacherData();
+    }
+  }, [profile?.uid, isTeacher, isAdmin, loadTeacherData]);
 
   // Add Lesson Modal
   const [lessonModalOpen, setLessonModalOpen] = useState(false);
@@ -314,11 +377,11 @@ export default function TeacherDashboardPage() {
         )}
 
         {/* Tabs */}
-        <div className="flex rounded-2xl bg-white dark:bg-slate-900 p-1.5 border border-slate-200 dark:border-slate-800 gap-2 max-w-md">
+        <div className="flex flex-wrap rounded-2xl bg-white dark:bg-slate-900 p-1.5 border border-slate-200 dark:border-slate-800 gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab('lessons')}
-            className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition-all ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
               activeTab === 'lessons'
                 ? 'bg-primary-600 text-white shadow'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -330,7 +393,7 @@ export default function TeacherDashboardPage() {
           <button
             type="button"
             onClick={() => setActiveTab('quizzes')}
-            className={`flex-1 flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition-all ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
               activeTab === 'quizzes'
                 ? 'bg-primary-600 text-white shadow'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -338,6 +401,42 @@ export default function TeacherDashboardPage() {
           >
             <HelpCircle className="h-4 w-4" />
             <span>اختباراتي ({myQuizzes.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('posts')}
+            className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
+              activeTab === 'posts'
+                ? 'bg-[#4F5DE4] text-white shadow'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+            <span>منشوراتي ({posts.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('bookings')}
+            className={`flex-1 min-w-[150px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
+              activeTab === 'bookings'
+                ? 'bg-[#F57005] text-white shadow'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Calendar className="h-4 w-4" />
+            <span>طلبات الحصص والبريد ({bookings.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className={`flex-1 min-w-[140px] flex items-center justify-center gap-2 rounded-xl py-2.5 px-3 text-xs font-bold transition-all ${
+              activeTab === 'profile'
+                ? 'bg-emerald-600 text-white shadow'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <User className="h-4 w-4" />
+            <span>ملفي الشخصي</span>
           </button>
         </div>
 
@@ -463,6 +562,547 @@ export default function TeacherDashboardPage() {
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {/* Tab 2.5: Educational Posts (LinkedIn-style feed management) */}
+        {activeTab === 'posts' && (
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+              <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <FileText className="h-5 w-5 text-[#4F5DE4]" />
+                <span>نشر منشور تعليمي جديد في صفحتك</span>
+              </h3>
+
+              <textarea
+                rows={3}
+                value={postContent}
+                onChange={(e) => setPostContent(e.target.value)}
+                placeholder="شارك ملخصاً، نصيحة دراسية، مسألة مهمة، أو إعلاناً لطلابك..."
+                className="w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 text-xs text-slate-900 dark:text-white"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="url"
+                  value={postYoutubeUrl}
+                  onChange={(e) => setPostYoutubeUrl(e.target.value)}
+                  placeholder="رابط فيديو YouTube مرفق (اختياري)"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                  dir="ltr"
+                />
+
+                <select
+                  value={postVisibility}
+                  onChange={(e) => setPostVisibility(e.target.value as 'public' | 'private')}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                >
+                  <option value="public">🌍 منشور عام (يظهر لجميع الطلاب)</option>
+                  <option value="private">🔒 منشور خاص (للمشتركين معك فقط)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={publishingPost || !postContent.trim()}
+                onClick={async () => {
+                  if (!profile || !postContent.trim()) return;
+                  setPublishingPost(true);
+                  try {
+                    const res = await fetch('/api/teacher-posts', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        teacherUid: profile.uid,
+                        teacherName: profile.displayName,
+                        teacherPhoto: profile.photoURL,
+                        content: postContent.trim(),
+                        youtubeUrl: postYoutubeUrl.trim(),
+                        visibility: postVisibility,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (d?.ok && d?.post) {
+                      setPosts((prev) => [d.post, ...prev]);
+                      setPostContent('');
+                      setPostYoutubeUrl('');
+                      showNotice('تم نشر المنشور في ملفك الشخصي بنجاح!');
+                    }
+                  } finally {
+                    setPublishingPost(false);
+                  }
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#4F5DE4] hover:bg-[#3d49cb] text-white px-5 py-2.5 text-xs font-bold shadow disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{publishingPost ? 'جاري النشر...' : 'نشر المنشور'}</span>
+              </button>
+            </div>
+
+            {/* Existing Posts List */}
+            <div className="space-y-3">
+              {posts.length === 0 ? (
+                <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-xs text-slate-400">
+                  لم تنشر أية منشورات بعد.
+                </div>
+              ) : (
+                posts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[10px] font-black ${
+                        p.visibility === 'public'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-gold-400'
+                      }`}>
+                        {p.visibility === 'public' ? '🌍 عام' : '🔒 خاص للمشتركين'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextVis = p.visibility === 'public' ? 'private' : 'public';
+                            const res = await fetch('/api/teacher-posts', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ postId: p.id, visibility: nextVis }),
+                            });
+                            if (res.ok) {
+                              setPosts((prev) =>
+                                prev.map((x) => (x.id === p.id ? { ...x, visibility: nextVis } : x))
+                              );
+                            }
+                          }}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+                        >
+                          تحويل إلى {p.visibility === 'public' ? 'خاص' : 'عام'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetch(`/api/teacher-posts?id=${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+                            setPosts((prev) => prev.filter((x) => x.id !== p.id));
+                          }}
+                          className="text-rose-500 hover:text-rose-600 p-1"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                      {p.content}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Booking Requests & Direct Student Messages */}
+        {activeTab === 'bookings' && (
+          <div className="space-y-4">
+            {bookings.length === 0 ? (
+              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center text-xs text-slate-400">
+                لا توجد طلبات حجز حصص من الطلاب حتى الآن. أكمل ملفك الشخصي ليظهر للطلاب في صفحة المعلمين!
+              </div>
+            ) : (
+              bookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                        الطالب: {b.studentName} — مادة {b.subject}
+                      </h3>
+                      {b.notes && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                          ملاحظات الطالب: {b.notes}
+                        </p>
+                      )}
+                    </div>
+                    <span className={`rounded-full px-3 py-1 text-[11px] font-black ${
+                      b.status === 'active_paid'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : b.status === 'approved_awaiting_payment'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-gold-400'
+                          : b.status === 'rejected'
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-blue-100 text-blue-700'
+                    }`}>
+                      {b.status === 'active_paid'
+                        ? 'مدفوع ومؤكد ✓'
+                        : b.status === 'approved_awaiting_payment'
+                          ? 'بانتظار دفع الطالب'
+                          : b.status === 'rejected'
+                            ? 'مرفوض'
+                            : 'طلب جديد'}
+                    </span>
+                  </div>
+
+                  {b.status === 'pending_teacher' && (
+                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4 space-y-3 border border-slate-200 dark:border-slate-700">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                            تحديد موعد الحصة:
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={scheduleDateMap[b.id] || ''}
+                            onChange={(e) => setScheduleDateMap((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                            رابط الحصة (اختياري):
+                          </label>
+                          <input
+                            type="url"
+                            placeholder="https://..."
+                            value={meetingUrlMap[b.id] || ''}
+                            onChange={(e) => setMeetingUrlMap((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs text-slate-900 dark:text-white"
+                            dir="ltr"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                            ملاحظة للطالب (اختياري):
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="مثال: أحضر كتاب الطالب"
+                            value={teacherNoteMap[b.id] || ''}
+                            onChange={(e) => setTeacherNoteMap((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const scheduledAt = scheduleDateMap[b.id];
+                            if (!scheduledAt) {
+                              showNotice('يرجى تحديد تاريخ ووقت الحصة أولاً.');
+                              return;
+                            }
+                            const res = await fetch('/api/bookings', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                bookingId: b.id,
+                                action: 'approve',
+                                scheduledAt,
+                                meetingUrl: meetingUrlMap[b.id] || '',
+                                teacherNote: teacherNoteMap[b.id] || '',
+                              }),
+                            });
+                            const data = await res.json();
+                            if (data?.ok) {
+                              showNotice('تمت الموافقة وإرسال موعد الحصة للطالب عبر المنصة وتيليجرام!');
+                              loadTeacherData();
+                            }
+                          }}
+                          className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs font-bold"
+                        >
+                          موافقة وتحديد الموعد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetch('/api/bookings', {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ bookingId: b.id, action: 'reject' }),
+                            });
+                            showNotice('تم رفض الطلب وإشعار الطالب.');
+                            loadTeacherData();
+                          }}
+                          className="rounded-xl border border-rose-300 text-rose-600 px-4 py-2 text-xs font-bold"
+                        >
+                          رفض
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {b.scheduledAt && b.status !== 'pending_teacher' && (
+                    <p className="text-xs font-bold text-primary-600 dark:text-gold-400">
+                      📅 الموعد المحدد: {new Date(b.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}
+                    </p>
+                  )}
+
+                  {b.status === 'active_paid' && (
+                    <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setActiveChatBookingId(b.id);
+                          const res = await fetch(`/api/messages?bookingId=${encodeURIComponent(b.id)}`, { cache: 'no-store' });
+                          const d = await res.json();
+                          if (d?.ok) setChatMessages(d.messages || []);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-4 py-2 text-xs font-bold"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>التواصل مع الطالب ({b.studentName})</span>
+                      </button>
+
+                      {activeChatBookingId === b.id && (
+                        <div className="space-y-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950 p-4 border border-slate-200 dark:border-slate-800">
+                          <div className="max-h-52 overflow-y-auto space-y-2">
+                            {chatMessages.length === 0 ? (
+                              <p className="text-xs text-slate-400 text-center py-4">لا توجد رسائل بعد.</p>
+                            ) : (
+                              chatMessages.map((m) => (
+                                <div
+                                  key={m.id}
+                                  className={`max-w-[80%] rounded-xl p-2.5 text-xs ${
+                                    m.senderRole === 'teacher'
+                                      ? 'bg-emerald-600 text-white mr-auto'
+                                      : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white ml-auto'
+                                  }`}
+                                >
+                                  <p className="font-bold text-[10px] opacity-75">{m.senderName}</p>
+                                  <p>{m.text}</p>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              if (!chatInput.trim() || !profile) return;
+                              const res = await fetch('/api/messages', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  bookingId: b.id,
+                                  senderUid: profile.uid,
+                                  senderName: profile.displayName,
+                                  senderRole: 'teacher',
+                                  text: chatInput.trim(),
+                                }),
+                              });
+                              const d = await res.json();
+                              if (d?.ok && d?.message) {
+                                setChatMessages((prev) => [...prev, d.message]);
+                                setChatInput('');
+                              }
+                            }}
+                            className="flex gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={chatInput}
+                              onChange={(e) => setChatInput(e.target.value)}
+                              placeholder="اكتب رسالتك للطالب..."
+                              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                            />
+                            <button type="submit" className="rounded-xl bg-emerald-600 text-white px-4 py-2 text-xs font-bold flex items-center gap-1">
+                              <Send className="h-3.5 w-3.5" />
+                              <span>إرسال</span>
+                            </button>
+                          </form>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Tab 4: Teacher Public Profile Editor */}
+        {activeTab === 'profile' && (
+          <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  ملف المعلم العام (يظهر للطلاب عند التصفح والحجز)
+                </h3>
+                <p className="text-xs text-slate-500">أضف تخصصك، خبرتك، وفيديوهاتك التعريفية.</p>
+              </div>
+              {profile?.uid && (
+                <Link
+                  href={`/teachers/${profile.uid}`}
+                  className="rounded-xl border border-primary-200 dark:border-primary-800 px-3.5 py-2 text-xs font-bold text-primary-600 dark:text-gold-400"
+                >
+                  معاينة صفحتي العامة ←
+                </Link>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  سنوات الخبرة:
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={experienceYears}
+                  onChange={(e) => setExperienceYears(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  سعر الحصة (ريال سعودي):
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  value={sessionPriceSAR}
+                  onChange={(e) => setSessionPriceSAR(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  سعر الحصة (جنيه مصري):
+                </label>
+                <input
+                  type="number"
+                  min={20}
+                  value={sessionPriceEGP}
+                  onChange={(e) => setSessionPriceEGP(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                المواد التي تدرّسها (افصل بينها بفاصلة):
+              </label>
+              <input
+                type="text"
+                placeholder="مثال: الرياضيات، الفيزياء، القدرات الكمي"
+                value={subjectsText}
+                onChange={(e) => setSubjectsText(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                نبذة تعريفية عنك وعن أسلوب شرحك:
+              </label>
+              <textarea
+                rows={3}
+                placeholder="اكتب نبذة مختصرة للطلاب..."
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            {/* Demo Videos */}
+            <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                فيديوهات تعريفية / شروحات لعرضها في صفحتك للطلاب:
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  placeholder="عنوان الفيديو"
+                  value={demoTitle}
+                  onChange={(e) => setDemoTitle(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="url"
+                  placeholder="رابط YouTube"
+                  value={demoUrl}
+                  onChange={(e) => setDemoUrl(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                  dir="ltr"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ytId = extractYouTubeId(demoUrl);
+                    if (!ytId || !demoTitle.trim()) return;
+                    setDemoVideos((prev) => [
+                      ...prev,
+                      { id: `dv_${Date.now()}`, title: demoTitle.trim(), youtubeUrl: demoUrl.trim(), youtubeId: ytId },
+                    ]);
+                    setDemoTitle('');
+                    setDemoUrl('');
+                  }}
+                  className="rounded-xl bg-primary-600 text-white px-4 py-2.5 text-xs font-bold"
+                >
+                  + إضافة فيديو
+                </button>
+              </div>
+
+              {demoVideos.length > 0 && (
+                <div className="space-y-2">
+                  {demoVideos.map((dv) => (
+                    <div key={dv.id} className="flex items-center justify-between rounded-xl bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs">
+                      <span className="font-bold text-slate-800 dark:text-white">{dv.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => setDemoVideos((prev) => prev.filter((x) => x.id !== dv.id))}
+                        className="text-rose-500 font-bold"
+                      >
+                        حذف
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={savingProfile}
+              onClick={async () => {
+                if (!profile) return;
+                setSavingProfile(true);
+                try {
+                  const subjects = subjectsText
+                    .split(/[،,]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const res = await fetch('/api/teachers', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      uid: profile.uid,
+                      displayName: profile.displayName,
+                      photoURL: profile.photoURL,
+                      country: teacherCountry,
+                      bio,
+                      subjects,
+                      experienceYears,
+                      sessionPriceSAR,
+                      sessionPriceEGP,
+                      demoVideos,
+                      telegramId: profile.telegramId,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (d?.ok) showNotice('تم حفظ ملفك الشخصي ونشره للطلاب بنجاح!');
+                } finally {
+                  setSavingProfile(false);
+                }
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 text-xs font-bold shadow"
+            >
+              <Save className="h-4 w-4" />
+              <span>{savingProfile ? 'جاري الحفظ...' : 'حفظ ونشر ملفي الشخصي'}</span>
+            </button>
           </div>
         )}
       </div>

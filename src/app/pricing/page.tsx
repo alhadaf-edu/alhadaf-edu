@@ -54,6 +54,7 @@ export default function PricingPage() {
       .catch(() => {});
   }, []);
   const [redeeming, setRedeeming] = useState(false);
+  const [redeemedDone, setRedeemedDone] = useState(false);
   const [redeemSuccess, setRedeemSuccess] = useState('');
   const [redeemError, setRedeemError] = useState('');
 
@@ -131,6 +132,7 @@ export default function PricingPage() {
       }
 
       await updateUserProfile({ subscription: data.subscription });
+      setRedeemedDone(true);
       setRedeemSuccess(`تم تفعيل باقة «${data.subscription.planName}» على حسابك بنجاح!`);
       setCodeInput('');
     } catch {
@@ -265,19 +267,31 @@ export default function PricingPage() {
                 type="text"
                 placeholder="ALH-TM-XXXX-XXXX"
                 value={codeInput}
-                onChange={(e) => setCodeInput(e.target.value)}
+                onChange={(e) => {
+                  setCodeInput(e.target.value);
+                  if (redeemedDone) setRedeemedDone(false);
+                }}
                 className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-xs font-mono font-bold text-slate-900 dark:text-white focus:border-primary-500 focus:outline-none uppercase"
                 dir="ltr"
               />
               <button
                 type="submit"
                 disabled={redeeming}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-600 to-indigo-700 hover:from-primary-700 hover:to-indigo-800 text-white px-6 py-3 text-xs font-bold shadow-md transition-all disabled:opacity-50 cursor-pointer"
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-xs font-bold shadow-md transition-all disabled:opacity-50 cursor-pointer text-white ${
+                  redeemedDone
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-gradient-to-r from-primary-600 to-indigo-700 hover:from-primary-700 hover:to-indigo-800'
+                }`}
               >
                 {redeeming ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>جاري التفعيل...</span>
+                  </>
+                ) : redeemedDone ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>تم التفعيل ✓</span>
                   </>
                 ) : (
                   <>
@@ -322,22 +336,27 @@ export default function PricingPage() {
         {/* Plans Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {plans.map((plan) => {
-            const isCurrent = profile?.subscription?.planId === plan.id && isSubscribed;
+            const activePlanId = isSubscribed && profile?.subscription?.planId ? profile.subscription.planId : 'free';
+            const isCurrent = plan.id === activePlanId;
 
             return (
               <div
                 key={plan.id}
-                className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-300 ${
-                  plan.highlighted
-                    ? 'border-gold-500 bg-gradient-to-b from-amber-50/70 via-white to-white dark:from-[#242045] dark:via-slate-900 dark:to-slate-900 shadow-2xl scale-[1.01]'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm hover:shadow-xl'
+                className={`relative rounded-3xl p-6 flex flex-col justify-between transition-all duration-300 ${
+                  isCurrent
+                    ? 'border-2 border-[#F57005] ring-2 ring-[#F57005]/20 bg-gradient-to-b from-amber-50/80 via-white to-white dark:from-[#242045] dark:via-slate-900 dark:to-slate-900 shadow-2xl scale-[1.02]'
+                    : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm hover:shadow-xl'
                 }`}
               >
-                {plan.badge && (
+                {isCurrent ? (
+                  <span className="absolute -top-3 right-6 rounded-full bg-[#F57005] text-white px-3 py-0.5 text-[10px] font-black shadow">
+                    باقتك الحالية ✓
+                  </span>
+                ) : plan.badge ? (
                   <span className="absolute -top-3 right-6 rounded-full bg-gold-500 text-slate-950 px-3 py-0.5 text-[10px] font-black shadow">
                     {plan.badge}
                   </span>
-                )}
+                ) : null}
 
                 <div>
                   <h3 className="text-lg font-black text-slate-900 dark:text-white font-heading">

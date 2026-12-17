@@ -27,6 +27,7 @@ import {
   HelpCircle,
   Crown,
   BookOpenCheck,
+  Bell,
 } from 'lucide-react';
 
 import { useAuth } from '@/context/AuthContext';
@@ -56,6 +57,20 @@ export default function Navbar() {
   const [curriculumOpen, setCurriculumOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [scrolled, setScrolled] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!profile?.uid) {
+      setUnreadCount(0);
+      return;
+    }
+    fetch(`/api/notifications?uid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok) setUnreadCount(Number(d.unreadCount) || 0);
+      })
+      .catch(() => {});
+  }, [profile?.uid, pathname]);
 
   const searchRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
@@ -124,6 +139,8 @@ export default function Navbar() {
     { name: 'الرئيسية',         href: '/',             icon: null,          color: 'text-[#4F5DE4] dark:text-[#aab5f5]', highlight: false },
     { name: 'الحصص المباشرة',   href: '/live-classes', icon: Radio,         color: 'text-red-600 dark:text-red-400',     highlight: true  },
     { name: 'المناهج الدراسية', href: '/curriculum',   icon: GraduationCap, color: 'text-indigo-600 dark:text-indigo-400', highlight: false },
+    { name: 'المعلمون',         href: '/teachers',     icon: BookOpenCheck, color: 'text-emerald-600 dark:text-emerald-400', highlight: false },
+    { name: 'البريد والإشعارات', href: '/inbox',       icon: Bell,          color: 'text-amber-600 dark:text-amber-400', highlight: false },
     { name: 'بنك الاختبارات',  href: '/quizzes',      icon: FileQuestion,  color: 'text-amber-600 dark:text-amber-400', highlight: false },
     { name: 'مكتبة الفيديو',    href: '/videos',       icon: Video,         color: 'text-blue-600 dark:text-blue-400',   highlight: false },
     { name: 'المقالات',         href: '/blog',          icon: BookOpen,      color: 'text-emerald-600 dark:text-emerald-400', highlight: false },
@@ -231,7 +248,20 @@ export default function Navbar() {
             <span>بنك الاختبارات</span>
           </Link>
 
-          {/* 5. مكتبة الفيديو */}
+          {/* 5. المعلمون */}
+          <Link
+            href="/teachers"
+            className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
+              isActive('/teachers')
+                ? 'bg-white dark:bg-[#242045] text-[#4F5DE4] dark:text-[#aab5f5] border-[#4F5DE4]/40 shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <BookOpenCheck className="h-3.5 w-3.5 xl:h-4 xl:w-4 text-emerald-500 dark:text-emerald-400" />
+            <span>المعلمون</span>
+          </Link>
+
+          {/* 6. مكتبة الفيديو */}
           <Link
             href="/videos"
             className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
@@ -444,6 +474,23 @@ export default function Navbar() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* ── Notifications / Inbox Bell ── */}
+          {user && (
+            <Link
+              href="/inbox"
+              title="البريد والإشعارات"
+              aria-label="البريد والإشعارات"
+              className="relative flex h-8.5 w-8.5 sm:h-9 sm:w-9 xl:h-10 xl:w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all"
+            >
+              <Bell className="h-4 w-4 text-[#F57005]" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </Link>
           )}
 
           {/* ── Teacher Dashboard Link (لوحة المعلم) ── */}

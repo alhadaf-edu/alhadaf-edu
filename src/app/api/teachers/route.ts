@@ -1,0 +1,71 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
+import { TeacherProfileData } from '@/types';
+
+export const dynamic = 'force-dynamic';
+
+const TEACHERS_KEY = 'teachers_profiles';
+
+export async function GET(req: NextRequest) {
+  try {
+    const uid = req.nextUrl.searchParams.get('uid');
+    const country = req.nextUrl.searchParams.get('country');
+    const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+
+    if (uid) {
+      const teacher = teachers.find((t) => t.uid === uid) || null;
+      return NextResponse.json({ ok: true, teacher });
+    }
+
+    const filtered = country && country !== 'all' && country !== 'general'
+      ? teachers.filter((t) => t.country === country)
+      : teachers;
+
+    return NextResponse.json({ ok: true, teachers: filtered });
+  } catch {
+    return NextResponse.json({ ok: false, teachers: [] });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const uid = String(body?.uid || '').trim();
+    if (!uid) {
+      return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
+    }
+
+    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const idx = existing.findIndex((t) => t.uid === uid);
+
+    const profileData: TeacherProfileData = {
+      uid,
+      displayName: String(body?.displayName || 'معلم').trim(),
+      photoURL: body?.photoURL || undefined,
+      country: body?.country || 'sa',
+      bio: String(body?.bio || '').trim(),
+      subjects: Array.isArray(body?.subjects) ? body.subjects : [],
+      experienceYears: Number(body?.experienceYears) || 1,
+      sessionPriceSAR: Number(body?.sessionPriceSAR) || 50,
+      sessionPriceEGP: Number(body?.sessionPriceEGP) || 150,
+      demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : [],
+      telegramId: body?.telegramId ? Number(body.telegramId) : existing[idx]?.telegramId,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (idx >= 0) {
+      existing[idx] = profileData;
+    } else {
+      existing.unshift(profileData);
+    }
+
+    const saved = await writeJsonStore(TEACHERS_KEY, existing);
+    if (!saved) {
+      return NextResponse.json({ ok: false, error: 'تعذر حفظ ملف المعلم.' }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, teacher: profileData });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'حدث خطأ أثناء حفظ البيانات.' }, { status: 500 });
+  }
+}

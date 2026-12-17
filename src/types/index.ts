@@ -293,3 +293,86 @@ export interface AdSettings {
   footerBanner: boolean;
   adClient: string;
 }
+
+export interface TeacherDemoVideo {
+  id: string;
+  title: string;
+  youtubeUrl: string;
+  youtubeId: string;
+}
+
+export interface TeacherProfileData {
+  uid: string;
+  displayName: string;
+  photoURL?: string;
+  country: CountryCode;
+  bio: string;
+  subjects: string[];
+  experienceYears: number;
+  sessionPriceSAR: number;
+  sessionPriceEGP: number;
+  demoVideos: TeacherDemoVideo[];
+  telegramId?: number;
+  updatedAt: string;
+}
+
+export type BookingStatus =
+  | 'pending_teacher'
+  | 'approved_awaiting_payment'
+  | 'active_paid'
+  | 'rejected';
+
+export interface BookingRequest {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  studentPhone?: string;
+  studentTelegramId?: number;
+  teacherUid: string;
+  teacherName: string;
+  subject: string;
+  notes?: string;
+  status: BookingStatus;
+  scheduledAt?: string;
+  teacherNote?: string;
+  meetingUrl?: string;
+  priceSAR: number;
+  priceEGP: number;
+  paymentMethod?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlatformNotification {
+  id: string;
+  userId: string;
+  title: string;
+  body: string;
+  link?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  bookingId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'student' | 'teacher';
+  text: string;
+  createdAt: string;
+}
+
+export interface TeacherPost {
+  id: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherPhoto?: string;
+  content: string;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  attachmentUrl?: string;
+  visibility: 'public' | 'private';
+  likes: number;
+  createdAt: string;
+}

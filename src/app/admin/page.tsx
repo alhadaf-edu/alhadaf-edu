@@ -108,6 +108,21 @@ export default function AdminDashboardPage() {
   const [requestActionNotice, setRequestActionNotice] = useState('');
   const [selectedReqPlan, setSelectedReqPlan] = useState<Record<string, SubscriptionPlanId>>({});
   const [selectedReqUid, setSelectedReqUid] = useState<Record<string, string>>({});
+  const [adminBookings, setAdminBookings] = useState<any[]>([]);
+
+  const fetchAdminBookings = useCallback(async () => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    try {
+      const res = await fetch(`/api/bookings?adminEmail=${encodeURIComponent(callerEmail)}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.bookings)) {
+        setAdminBookings(data.bookings);
+      }
+    } catch {}
+  }, [user?.email, profile?.email]);
 
   // Dynamic Plans Editor State
   const [editablePlans, setEditablePlans] = useState<SubscriptionPlan[]>(SUBSCRIPTION_PLANS);
@@ -234,8 +249,9 @@ export default function AdminDashboardPage() {
       fetchActivationCodes();
       fetchSubscriptionRequests();
       fetchEditablePlans();
+      fetchAdminBookings();
     }
-  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans]);
+  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings]);
 
   const handleGenerateCode = async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -1171,6 +1187,88 @@ export default function AdminDashboardPage() {
         {/* ─── TAB 5.5: SUBSCRIPTIONS & ACTIVATION CODES ─── */}
         {activeTab === 'subscriptions' && isAdmin && (
           <div className="space-y-6">
+            {/* 0. Teacher Session Bookings Awaiting Payment / Confirmation */}
+            {adminBookings.length > 0 && (
+              <div className="rounded-3xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <Calendar className="h-5 w-5 text-emerald-500" />
+                      <span>حجوزات الحصص الخاصة مع المعلمين ({adminBookings.length})</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      بعد موافقة المعلم وتحويل الطالب الرسوم، فعّل الحجز ليتمكن الطالب من التواصل مع المعلم.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3 font-bold">الطالب</th>
+                        <th className="px-4 py-3 font-bold">المعلم والمادة</th>
+                        <th className="px-4 py-3 font-bold">الموعد</th>
+                        <th className="px-4 py-3 font-bold">الحالة</th>
+                        <th className="px-4 py-3 font-bold">إجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {adminBookings.map((b) => (
+                        <tr key={b.id}>
+                          <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">{b.studentName}</td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-primary-600 dark:text-gold-400">أ/ {b.teacherName}</p>
+                            <p className="text-[11px] text-slate-500">{b.subject} ({b.priceSAR} ر.س)</p>
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                            {b.scheduledAt ? new Date(b.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                              b.status === 'active_paid'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : b.status === 'approved_awaiting_payment'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {b.status === 'active_paid' ? 'مفعّل ومدفوع' : b.status === 'approved_awaiting_payment' ? 'بانتظار الدفع' : b.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            {b.status === 'approved_awaiting_payment' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const callerEmail = user?.email || profile?.email || '';
+                                  const res = await fetch('/api/bookings', {
+                                    method: 'PATCH',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      adminEmail: callerEmail,
+                                      bookingId: b.id,
+                                      action: 'activate_payment',
+                                    }),
+                                  });
+                                  const d = await res.json();
+                                  if (d?.ok) {
+                                    setRequestActionNotice('✅ تم تفعيل حجز الحصة وإشعار الطالب والمعلم عبر المنصة وتيليجرام!');
+                                    fetchAdminBookings();
+                                  }
+                                }}
+                                className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-[11px] font-bold"
+                              >
+                                تفعيل الحجز بعد الدفع
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* 1. Subscription Requests & Payment Receipts */}
             <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
               <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
