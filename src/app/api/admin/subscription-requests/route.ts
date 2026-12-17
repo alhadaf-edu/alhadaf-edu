@@ -5,7 +5,7 @@ import {
   getGoogleAccessToken,
 } from '@/lib/firebaseAdmin';
 import { generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
-import { SubscriptionPlanId } from '@/types';
+import { SubscriptionInfo, SubscriptionPlanId } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -77,9 +77,11 @@ export async function POST(req: NextRequest) {
     }
 
     const requestId = String(body?.requestId || '').trim();
-    const action = String(body?.action || 'approve') as 'approve' | 'reject';
+    const action = String(body?.action || 'approve') as 'approve' | 'activate_direct' | 'reject';
     const planId = (body?.planId || 'term') as SubscriptionPlanId;
     const chatId = body?.chatId || body?.telegramId;
+    let targetUid = String(body?.uid || '').trim();
+    const telegramId = body?.telegramId;
 
     if (!requestId) {
       return NextResponse.json({ ok: false, error: 'معرّف الطلب مفقود.' }, { status: 400 });
@@ -122,10 +124,157 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, status: 'rejected' });
     }
 
-    // Approve: generate activation code and save to Firestore
     const plan = getPlanById(planId);
+    const now = new Date();
+
+    // ── Direct Activation (no activation code required) ──────────────────
+    if (action === 'activate_direct') {
+      // Auto-resolve UID by telegramId if not explicitly passed
+      if (!targetUid && telegramId) {
+        try {
+          const qRes = await fetch(
+            `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents:runQuery`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                structuredQuery: {
+                  from: [{ collectionId: 'users' }],
+                  where: {
+                    fieldFilter: {
+                      field: { fieldPath: 'telegramId' },
+                      op: 'EQUAL',
+                      value: { integerValue: String(telegramId) },
+                    },
+                  },
+                  limit: 1,
+                },
+              }),
+            }
+          );
+          if (qRes.ok) {
+            const rows = await qRes.json();
+            const docName = rows?.[0]?.document?.name;
+            if (docName) {
+              targetUid = String(docName).split('/').pop() || '';
+            }
+          }
+        } catch {}
+      }
+
+      if (!targetUid) {
+        return NextResponse.json(
+          { ok: false, error: 'يرجى تحديد حساب الطالب من القائمة لتفعيل الاشتراك له مباشرة.' },
+          { status: 400 }
+        );
+      }
+
+      const durationDays = plan.durationDays || 30;
+      const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+      const subscription: SubscriptionInfo = {
+        planId: plan.id,
+        planName: plan.name,
+        status: 'active',
+        startedAt: now.toISOString(),
+        expiresAt,
+      };
+
+      // Update user's subscription directly in Firestore
+      const userUpdateRes = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/users/${encodeURIComponent(targetUid)}?updateMask.fieldPaths=subscription`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields: {
+              subscription: {
+                mapValue: {
+                  fields: {
+                    planId: { stringValue: subscription.planId },
+                    planName: { stringValue: subscription.planName },
+                    status: { stringValue: subscription.status },
+                    startedAt: { stringValue: subscription.startedAt! },
+                    expiresAt: { stringValue: subscription.expiresAt! },
+                  },
+                },
+              },
+            },
+          }),
+        }
+      );
+
+      if (!userUpdateRes.ok) {
+        return NextResponse.json(
+          { ok: false, error: 'تعذر تحديث اشتراك الطالب في قاعدة البيانات.' },
+          { status: 500 }
+        );
+      }
+
+      // Mark request as approved
+      await fetch(
+        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests/${encodeURIComponent(requestId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=activatedDirectly&updateMask.fieldPaths=uid`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields: {
+              status: { stringValue: 'approved' },
+              activatedDirectly: { booleanValue: true },
+              uid: { stringValue: targetUid },
+            },
+          }),
+        }
+      );
+
+      let sentToTelegram = false;
+      if (botToken && chatId) {
+        const expDateStr = new Date(expiresAt).toLocaleDateString('ar-EG', {
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+        });
+        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            parse_mode: 'HTML',
+            text: `🎉 <b>تم تفعيل اشتراكك في منصة الهَدَّاف التعليمية مباشرة!</b>\n\n📦 الباقة: <b>${plan.name}</b>\n📅 ساري حتى: <b>${expDateStr}</b>\n\nيمكنك الآن الدخول للمنصة والاستمتاع بجميع الدروس والمذكرات والاختبارات فوراً 🎓`,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🚀 دخول المنصة الآن',
+                    url: `${(process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '')}/curriculum`,
+                  },
+                ],
+              ],
+            },
+          }),
+        }).catch(() => null);
+        sentToTelegram = Boolean(tgRes && tgRes.ok);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        status: 'approved',
+        activatedDirectly: true,
+        sentToTelegram,
+      });
+    }
+
+    // ── Approve with Activation Code ──────────────────────────────────────
     const code = generateActivationCodeString(planId);
-    const nowIso = new Date().toISOString();
+    const nowIso = now.toISOString();
 
     await fetch(
       `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/activation_codes?documentId=${encodeURIComponent(code)}`,
@@ -146,6 +295,7 @@ export async function POST(req: NextRequest) {
             createdAt: { stringValue: nowIso },
             createdBy: { stringValue: 'المشرف العام' },
             note: { stringValue: `طلب ${requestId}` },
+            ...(targetUid ? { targetUid: { stringValue: targetUid } } : {}),
           },
         }),
       }
@@ -168,7 +318,6 @@ export async function POST(req: NextRequest) {
       }
     );
 
-    // Send activation code directly to student on Telegram
     let sentToTelegram = false;
     if (botToken && chatId) {
       const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {

@@ -230,70 +230,75 @@ export async function POST(req: NextRequest) {
       const receiptId = `receipt_${from.id}_${Date.now()}`;
       const userName = `${from.first_name || ''} ${from.last_name || ''}`.trim() || 'طالب';
 
-      await sendTelegramMessage(
-        botToken,
-        chatId,
-        '✅ <b>تم استلام الإيصال بنجاح!</b>\nسيتم مراجعته من قِبل الإدارة وإرسال كود التفعيل لك هنا في أقرب وقت.',
-        {
-          inline_keyboard: [
-            [{ text: '🌐 صفحة تفعيل الكود', url: `${SITE_URL}/pricing` }],
-          ],
-        }
-      );
-
       const creds = getServiceAccountCredentials();
-      if (creds) {
-        await withTimeout(
-          (async () => {
-            try {
-              const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-              await fetch(
-                `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests?documentId=${encodeURIComponent(receiptId)}`,
-                {
-                  method: 'POST',
-                  headers: {
-                    Authorization: `Bearer ${accessToken}`,
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    fields: {
-                      id: { stringValue: receiptId },
-                      telegramId: { integerValue: String(from.id) },
-                      telegramUsername: { stringValue: from.username || '' },
-                      userName: { stringValue: userName },
-                      chatId: { integerValue: String(chatId) },
-                      fileId: { stringValue: fileId },
-                      fileType: { stringValue: fileType },
-                      caption: { stringValue: message.caption || '' },
-                      status: { stringValue: 'pending_review' },
-                      createdAt: { stringValue: new Date().toISOString() },
+      const saveReceiptPromise = creds
+        ? withTimeout(
+            (async () => {
+              try {
+                const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+                await fetch(
+                  `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/subscription_requests?documentId=${encodeURIComponent(receiptId)}`,
+                  {
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${accessToken}`,
+                      'Content-Type': 'application/json',
                     },
-                  }),
-                }
-              );
-            } catch {}
-          })(),
-          1800,
-          undefined
-        );
-      } else if (db) {
-        await withTimeout(
-          setDoc(doc(db, 'subscription_requests', receiptId), {
-            id: receiptId,
-            telegramId: from.id,
-            telegramUsername: from.username || null,
-            userName,
-            chatId,
-            fileId,
-            fileType,
-            caption: message.caption || '',
-            status: 'pending_review',
-            createdAt: new Date().toISOString(),
-          }).catch(() => {}),
-          1200,
-          undefined
-        );
-      }
+                    body: JSON.stringify({
+                      fields: {
+                        id: { stringValue: receiptId },
+                        telegramId: { integerValue: String(from.id) },
+                        telegramUsername: { stringValue: from.username || '' },
+                        userName: { stringValue: userName },
+                        chatId: { integerValue: String(chatId) },
+                        fileId: { stringValue: fileId },
+                        fileType: { stringValue: fileType },
+                        caption: { stringValue: message.caption || '' },
+                        status: { stringValue: 'pending_review' },
+                        createdAt: { stringValue: new Date().toISOString() },
+                      },
+                    }),
+                  }
+                );
+              } catch (e) {
+                console.error('Receipt Firestore REST save failed:', e);
+              }
+            })(),
+            4500,
+            undefined
+          )
+        : db
+          ? withTimeout(
+              setDoc(doc(db, 'subscription_requests', receiptId), {
+                id: receiptId,
+                telegramId: from.id,
+                telegramUsername: from.username || null,
+                userName,
+                chatId,
+                fileId,
+                fileType,
+                caption: message.caption || '',
+                status: 'pending_review',
+                createdAt: new Date().toISOString(),
+              }).catch(() => {}),
+              2000,
+              undefined
+            )
+          : Promise.resolve();
+
+      await Promise.all([
+        sendTelegramMessage(
+          botToken,
+          chatId,
+          '✅ <b>تم استلام الإيصال بنجاح!</b>\nسيتم مراجعته من قِبل الإدارة وتفعيل اشتراكك أو إرسال الكود لك هنا في أقرب وقت.',
+          {
+            inline_keyboard: [
+              [{ text: '🌐 صفحة الباقات والاشتراك', url: `${SITE_URL}/pricing` }],
+            ],
+          }
+        ),
+        saveReceiptPromise,
+      ]);
 
       return NextResponse.json({ ok: true });
     }

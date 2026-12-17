@@ -96,7 +96,9 @@ export default function AdminDashboardPage() {
   const [newCodePlan, setNewCodePlan] = useState<SubscriptionPlanId>('term');
   const [newCodeMaxUses, setNewCodeMaxUses] = useState<number>(1);
   const [newCodeNote, setNewCodeNote] = useState('');
+  const [newCodeTargetUid, setNewCodeTargetUid] = useState('');
   const [generatingCode, setGeneratingCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
   const [copiedCode, setCopiedCode] = useState('');
 
   // Subscription Requests & Receipts State
@@ -104,6 +106,8 @@ export default function AdminDashboardPage() {
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
   const [requestActionNotice, setRequestActionNotice] = useState('');
+  const [selectedReqPlan, setSelectedReqPlan] = useState<Record<string, SubscriptionPlanId>>({});
+  const [selectedReqUid, setSelectedReqUid] = useState<Record<string, string>>({});
 
   // Dynamic Plans Editor State
   const [editablePlans, setEditablePlans] = useState<SubscriptionPlan[]>(SUBSCRIPTION_PLANS);
@@ -146,9 +150,11 @@ export default function AdminDashboardPage() {
     } catch {}
   }, []);
 
-  const handleRequestAction = async (reqItem: any, action: 'approve' | 'reject') => {
+  const handleRequestAction = async (reqItem: any, action: 'approve' | 'activate_direct' | 'reject') => {
     const callerEmail = user?.email || profile?.email || '';
     if (!callerEmail) return;
+    const chosenPlan = selectedReqPlan[reqItem.id] || reqItem.planId || 'term';
+    const chosenUid = selectedReqUid[reqItem.id] || reqItem.uid || '';
     try {
       const res = await fetch('/api/admin/subscription-requests', {
         method: 'POST',
@@ -157,23 +163,35 @@ export default function AdminDashboardPage() {
           adminEmail: callerEmail,
           requestId: reqItem.id,
           action,
-          planId: reqItem.planId || 'term',
+          planId: chosenPlan,
+          uid: chosenUid,
           chatId: reqItem.chatId,
           telegramId: reqItem.telegramId,
         }),
       });
       const data = await res.json();
-      if (data?.ok) {
-        setRequestActionNotice(
-          action === 'approve'
-            ? `✅ تمت الموافقة وتوليد الكود: ${data.code}${data.sentToTelegram ? ' (تم إرساله للطالب على تيليجرام!)' : ''}`
-            : 'تم رفض الطلب.'
-        );
+      if (!res.ok || !data?.ok) {
+        setRequestActionNotice(`⚠️ ${data?.error || 'تعذر تنفيذ الإجراء.'}`);
         setTimeout(() => setRequestActionNotice(''), 6000);
-        fetchSubscriptionRequests();
-        fetchActivationCodes();
+        return;
       }
-    } catch {}
+      if (action === 'activate_direct') {
+        setRequestActionNotice(
+          `✅ تم تفعيل اشتراك الطالب مباشرة بدون كود!${data.sentToTelegram ? ' (تم إشعار الطالب عبر البوت)' : ''}`
+        );
+      } else if (action === 'approve') {
+        setRequestActionNotice(
+          `✅ تمت الموافقة وتوليد الكود: ${data.code}${data.sentToTelegram ? ' (تم إرساله للطالب على تيليجرام!)' : ''}`
+        );
+      } else {
+        setRequestActionNotice('تم رفض الطلب.');
+      }
+      setTimeout(() => setRequestActionNotice(''), 6000);
+      fetchSubscriptionRequests();
+      fetchActivationCodes();
+    } catch {
+      setRequestActionNotice('⚠️ حدث خطأ في الاتصال بالخادم.');
+    }
   };
 
   const handleSavePlans = async () => {
@@ -198,15 +216,18 @@ export default function AdminDashboardPage() {
   };
 
   const fetchActivationCodes = useCallback(async () => {
-    if (!db) return;
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
     try {
-      const snap = await getDocs(collection(db, 'activation_codes'));
-      const list: ActivationCode[] = [];
-      snap.forEach((d) => list.push(d.data() as ActivationCode));
-      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      setActivationCodes(list);
+      const res = await fetch(`/api/admin/activation-codes?adminEmail=${encodeURIComponent(callerEmail)}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.codes)) {
+        setActivationCodes(data.codes);
+      }
     } catch {}
-  }, []);
+  }, [user?.email, profile?.email]);
 
   useEffect(() => {
     if (activeTab === 'subscriptions' && isAdmin) {
@@ -217,37 +238,60 @@ export default function AdminDashboardPage() {
   }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans]);
 
   const handleGenerateCode = async () => {
-    if (!db) return;
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    setCodeError('');
     setGeneratingCode(true);
     try {
-      const plan = getPlanById(newCodePlan);
-      const codeStr = generateActivationCodeString(newCodePlan);
-      const newCode: ActivationCode = {
-        code: codeStr,
-        planId: newCodePlan,
-        durationDays: plan.durationDays || 30,
-        maxUses: Math.max(1, Number(newCodeMaxUses) || 1),
-        usedCount: 0,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-        createdBy: profile?.displayName || 'المشرف العام',
-        note: newCodeNote.trim() || undefined,
-      };
-      await setDoc(doc(db, 'activation_codes', codeStr), newCode);
-      setActivationCodes((prev) => [newCode, ...prev]);
+      const targetUser = allUsers.find((u) => u.uid === newCodeTargetUid);
+      const res = await fetch('/api/admin/activation-codes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminEmail: callerEmail,
+          planId: newCodePlan,
+          maxUses: Math.max(1, Number(newCodeMaxUses) || 1),
+          note: newCodeNote.trim(),
+          targetUid: targetUser?.uid || '',
+          targetName: targetUser?.displayName || '',
+          createdBy: profile?.displayName || 'المشرف العام',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.code) {
+        setCodeError(data?.error || 'تعذر توليد الكود، حاول مرة أخرى.');
+        return;
+      }
+      setActivationCodes((prev) => [data.code, ...prev]);
       setNewCodeNote('');
+      setNewCodeTargetUid('');
+    } catch {
+      setCodeError('حدث خطأ في الاتصال بالخادم أثناء توليد الكود.');
     } finally {
       setGeneratingCode(false);
     }
   };
 
   const handleToggleCodeActive = async (codeObj: ActivationCode) => {
-    if (!db) return;
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
     const nextActive = !codeObj.isActive;
-    await updateDoc(doc(db, 'activation_codes', codeObj.code), { isActive: nextActive });
-    setActivationCodes((prev) =>
-      prev.map((c) => (c.code === codeObj.code ? { ...c, isActive: nextActive } : c))
-    );
+    try {
+      const res = await fetch('/api/admin/activation-codes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminEmail: callerEmail,
+          code: codeObj.code,
+          isActive: nextActive,
+        }),
+      });
+      if (res.ok) {
+        setActivationCodes((prev) =>
+          prev.map((c) => (c.code === codeObj.code ? { ...c, isActive: nextActive } : c))
+        );
+      }
+    } catch {}
   };
 
   const ALL_USERS_KEY = 'alhadaf_all_users_v1';
@@ -1226,24 +1270,70 @@ export default function AdminDashboardPage() {
                               {reqItem.status === 'approved' ? 'مقبول' : reqItem.status === 'rejected' ? 'مرفوض' : 'بانتظار المراجعة'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 flex items-center gap-1.5">
-                            {reqItem.status !== 'approved' && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestAction(reqItem, 'approve')}
-                                className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
-                              >
-                                موافقة وإرسال كود
-                              </button>
-                            )}
-                            {reqItem.status !== 'rejected' && reqItem.status !== 'approved' && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestAction(reqItem, 'reject')}
-                                className="rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 px-2.5 py-1 text-[11px] font-bold"
-                              >
-                                رفض
-                              </button>
+                          <td className="px-4 py-3 space-y-1.5">
+                            {reqItem.status !== 'approved' ? (
+                              <>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <select
+                                    value={selectedReqPlan[reqItem.id] || reqItem.planId || 'term'}
+                                    onChange={(e) =>
+                                      setSelectedReqPlan((prev) => ({ ...prev, [reqItem.id]: e.target.value as SubscriptionPlanId }))
+                                    }
+                                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-white"
+                                  >
+                                    {editablePlans.filter((p) => p.id !== 'free').map((p) => (
+                                      <option key={p.id} value={p.id}>{p.name}</option>
+                                    ))}
+                                  </select>
+
+                                  {!reqItem.uid && (
+                                    <select
+                                      value={selectedReqUid[reqItem.id] || ''}
+                                      onChange={(e) =>
+                                        setSelectedReqUid((prev) => ({ ...prev, [reqItem.id]: e.target.value }))
+                                      }
+                                      className="max-w-[160px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px] text-slate-800 dark:text-white"
+                                    >
+                                      <option value="">تطابق تلقائي أو اختر طالباً</option>
+                                      {allUsers.map((u) => (
+                                        <option key={u.uid} value={u.uid}>
+                                          {u.displayName} ({u.phoneNumber || u.email})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRequestAction(reqItem, 'activate_direct')}
+                                    className="rounded-lg bg-primary-600 hover:bg-primary-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                                  >
+                                    تفعيل مباشر (بدون كود)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRequestAction(reqItem, 'approve')}
+                                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                                  >
+                                    إرسال كود
+                                  </button>
+                                  {reqItem.status !== 'rejected' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestAction(reqItem, 'reject')}
+                                      className="rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 px-2.5 py-1 text-[11px] font-bold"
+                                    >
+                                      رفض
+                                    </button>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                {reqItem.activatedDirectly ? 'تم التفعيل المباشر ✓' : 'تم إرسال الكود ✓'}
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -1436,7 +1526,7 @@ export default function AdminDashboardPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">الباقة:</label>
                   <select
@@ -1444,8 +1534,24 @@ export default function AdminDashboardPage() {
                     onChange={(e) => setNewCodePlan(e.target.value as SubscriptionPlanId)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    {SUBSCRIPTION_PLANS.filter((p) => p.id !== 'free').map((p) => (
+                    {editablePlans.filter((p) => p.id !== 'free').map((p) => (
                       <option key={p.id} value={p.id}>{p.name} ({p.durationDays} يوم)</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">تخصيص الكود لـ:</label>
+                  <select
+                    value={newCodeTargetUid}
+                    onChange={(e) => setNewCodeTargetUid(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    <option value="">🌍 كود عام (لأي مستخدم يسجل)</option>
+                    {allUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} — {u.phoneNumber || u.email}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1483,6 +1589,9 @@ export default function AdminDashboardPage() {
                   <span>{generatingCode ? 'جاري التوليد...' : 'توليد كود جديد'}</span>
                 </button>
               </div>
+              {codeError && (
+                <p className="text-xs font-bold text-rose-600 dark:text-rose-400">{codeError}</p>
+              )}
             </div>
 
             <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
@@ -1497,6 +1606,7 @@ export default function AdminDashboardPage() {
                     <tr>
                       <th className="px-4 py-3 font-bold">الكود</th>
                       <th className="px-4 py-3 font-bold">الباقة</th>
+                      <th className="px-4 py-3 font-bold">مخصص لـ</th>
                       <th className="px-4 py-3 font-bold">الاستخدام</th>
                       <th className="px-4 py-3 font-bold">ملاحظة</th>
                       <th className="px-4 py-3 font-bold">الحالة</th>
@@ -1520,6 +1630,9 @@ export default function AdminDashboardPage() {
                             </td>
                             <td className="px-4 py-3 font-bold text-slate-800 dark:text-slate-200">
                               {plan.name}
+                            </td>
+                            <td className="px-4 py-3 text-xs font-bold text-slate-600 dark:text-slate-300">
+                              {c.targetName ? `👤 ${c.targetName}` : '🌍 كود عام'}
                             </td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                               {c.usedCount} / {c.maxUses}

@@ -222,6 +222,8 @@ export interface ActivationCode {
   maxUses: number;
   usedCount: number;
   isActive: boolean;
+  targetUid?: string;
+  targetName?: string;
   createdAt: string;
   createdBy?: string;
   note?: string;
