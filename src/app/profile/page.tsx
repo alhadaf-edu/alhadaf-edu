@@ -23,7 +23,7 @@ import {
 import Link from 'next/link';
 
 export default function ProfilePage() {
-  const { user, profile, isAdmin, isTeacher, hasActiveSub, loading } = useAuth();
+  const { user, profile, isAdmin, isTeacher, isStudent, hasActiveSub, loading } = useAuth();
   const [activeTab, setActiveTab] = useState<'saved' | 'quizzes' | 'badges'>('saved');
 
   if (loading) {
@@ -139,13 +139,15 @@ export default function ProfilePage() {
                   <span>لوحة المعلم</span>
                 </Link>
               )}
-              <Link
-                href="/pricing"
-                className="flex items-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold px-4 py-2.5 text-xs transition-all"
-              >
-                <Crown className="h-4 w-4 text-gold-400" />
-                <span>{hasActiveSub && profile?.subscription?.planName ? profile.subscription.planName : 'ترقية الاشتراك'}</span>
-              </Link>
+              {isStudent && (
+                <Link
+                  href="/pricing"
+                  className="flex items-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold px-4 py-2.5 text-xs transition-all"
+                >
+                  <Crown className="h-4 w-4 text-gold-400" />
+                  <span>{hasActiveSub && profile?.subscription?.planName ? profile.subscription.planName : 'ترقية الاشتراك'}</span>
+                </Link>
+              )}
             </div>
 
           </div>

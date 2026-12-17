@@ -34,7 +34,7 @@ function createSessionId(): string {
 function RegisterPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { registerWithTelegramPhone } = useAuth();
+  const { registerWithTelegramPhone, user, isTeacher, isAdmin, loading: authLoading } = useAuth();
   const { setSelectedCountry } = useLessons();
 
   const [accountType, setAccountType] = useState<'student' | 'teacher'>('student');
@@ -54,6 +54,13 @@ function RegisterPageContent() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Close registration screen immediately if already signed in
+  useEffect(() => {
+    if (!authLoading && user) {
+      router.replace(isAdmin ? '/admin' : isTeacher ? '/teacher' : '/curriculum');
+    }
+  }, [authLoading, user, isAdmin, isTeacher, router]);
 
   // Handle direct return from Telegram Bot via ?tg_token=...
   useEffect(() => {
@@ -181,7 +188,7 @@ function RegisterPageContent() {
         gradeNumber,
       });
       setSelectedCountry(country);
-      router.push('/curriculum');
+      router.replace(accountType === 'teacher' ? '/teacher' : '/curriculum');
     } catch (err: any) {
       console.error('Registration error:', err);
       if (err.code === 'auth/email-already-in-use') {

@@ -16,10 +16,28 @@ import {
   AlertCircle,
   Loader2,
   CreditCard,
+  Copy,
+  Lock,
 } from 'lucide-react';
 
+type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'instapay';
+
+interface PaymentResponse {
+  requestId: string;
+  planName: string;
+  priceSAR: number;
+  priceEGP: number;
+  botUrl: string;
+  paymentDetails: {
+    methodLabel: string;
+    accountLabel: string;
+    accountValue: string;
+    accountHolder: string;
+  };
+}
+
 export default function PricingPage() {
-  const { user, profile, updateUserProfile } = useAuth();
+  const { user, profile, isStudent, isTeacher, isAdmin, loading: authLoading, updateUserProfile } = useAuth();
   const isSubscribed = hasActiveSubscription(profile);
 
   const [codeInput, setCodeInput] = useState('');
@@ -29,9 +47,42 @@ export default function PricingPage() {
 
   // Request subscription modal state
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState('STC Pay / تحويل بنكي (السعودية)');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodKey>('stcpay');
   const [requestLoading, setRequestLoading] = useState(false);
-  const [requestSentUrl, setRequestSentUrl] = useState('');
+  const [requestError, setRequestError] = useState('');
+  const [paymentStep, setPaymentStep] = useState<PaymentResponse | null>(null);
+  const [copiedField, setCopiedField] = useState(false);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center">
+        <Loader2 className="h-10 w-10 text-primary-600 animate-spin" />
+      </div>
+    );
+  }
+
+  // Restrict Subscriptions Page to Students Only
+  if (user && !isStudent) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
+        <div className="max-w-md w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center shadow-xl space-y-4">
+          <Lock className="h-12 w-12 text-gold-500 mx-auto" />
+          <h1 className="text-lg font-black text-slate-900 dark:text-white">
+            صفحة الاشتراكات مخصصة للطلاب فقط
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            أنت مسجل حالياً بحساب {isAdmin ? 'مشرف' : isTeacher ? 'معلم' : 'إدارة'}، ولا تحتاج إلى اشتراك لتصفح المنصة.
+          </p>
+          <Link
+            href={isAdmin ? '/admin' : isTeacher ? '/teacher' : '/curriculum'}
+            className="inline-flex items-center justify-center rounded-xl bg-primary-600 hover:bg-primary-700 text-white px-5 py-2.5 text-xs font-bold transition-colors"
+          >
+            العودة إلى لوحتك
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const handleRedeemCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,16 +128,19 @@ export default function PricingPage() {
     }
   };
 
-  const handleRequestPlan = async (planId: SubscriptionPlanId) => {
+  const handleRequestPlan = (planId: SubscriptionPlanId) => {
     if (planId === 'free') return;
     setSelectedPlanId(planId);
-    setRequestSentUrl('');
+    setPaymentStep(null);
+    setRequestError('');
+    setCopiedField(false);
   };
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPlanId || !profile) return;
 
+    setRequestError('');
     setRequestLoading(true);
     try {
       const res = await fetch('/api/subscriptions/request', {
@@ -99,11 +153,16 @@ export default function PricingPage() {
           planId: selectedPlanId,
           paymentMethod,
         }),
+        signal: AbortSignal.timeout(8000),
       });
       const data = await res.json();
-      if (data?.botUrl) {
-        setRequestSentUrl(data.botUrl);
+      if (!res.ok || !data?.ok) {
+        setRequestError(data?.error || 'تعذر إنشاء طلب الدفع. حاول مرة أخرى.');
+        return;
       }
+      setPaymentStep(data as PaymentResponse);
+    } catch {
+      setRequestError('انتهت مهلة الاتصال بالخادم، يرجى المحاولة مرة أخرى.');
     } finally {
       setRequestLoading(false);
     }
@@ -117,7 +176,7 @@ export default function PricingPage() {
         <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 text-center space-y-3">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-gold-500/20 text-gold-400 border border-gold-500/30 px-4 py-1 text-xs font-black">
             <Crown className="h-4 w-4" />
-            <span>باقات واشتراكات منصة الهَدَّاف</span>
+            <span>باقات واشتراكات الطلاب — منصة الهَدَّاف</span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-black font-heading">
             اختر الباقة المناسبة لتفوقك الدراسي
@@ -131,7 +190,6 @@ export default function PricingPage() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 -mt-8 relative z-20 space-y-10">
         {/* Active Subscription Status or Activation Code Card */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Active Subscription Banner */}
           <div className="lg:col-span-5 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-2 text-xs font-black text-primary-600 dark:text-gold-400 mb-2">
@@ -164,8 +222,8 @@ export default function PricingPage() {
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     {user
-                      ? 'يمكنك الترقية في أي وقت باستخدام كود التفعيل أو طلب باقة عبر بوت تيليجرام.'
-                      : 'سجّل دخولك أولاً لتفعيل اشتراكك أو الاستفادة من الباقات المدفوعة.'}
+                      ? 'اختر الباقة المناسبة بالأسفل، أو أدخل كود التفعيل الذي حصلت عليه بعد التحويل.'
+                      : 'سجّل دخولك بحساب طالب أولاً لتفعيل اشتراكك أو الاستفادة من الباقات المدفوعة.'}
                   </p>
                 </div>
               )}
@@ -176,12 +234,11 @@ export default function PricingPage() {
                 href="/auth/login"
                 className="mt-4 inline-flex items-center justify-center rounded-xl bg-primary-600 hover:bg-primary-700 text-white px-4 py-2.5 text-xs font-bold transition-colors"
               >
-                تسجيل الدخول / إنشاء حساب
+                تسجيل الدخول / إنشاء حساب طالب
               </Link>
             )}
           </div>
 
-          {/* Activation Code Redemption Box */}
           <div className="lg:col-span-7 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl">
             <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white mb-2">
               <KeyRound className="h-4 w-4 text-gold-500" />
@@ -325,14 +382,14 @@ export default function PricingPage() {
         </div>
       </div>
 
-      {/* Modal: Request Subscription via Payment / Telegram Bot */}
+      {/* Modal: 2-Step Protected Payment Flow */}
       {selectedPlanId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
           <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <CreditCard className="h-4 w-4 text-primary-500" />
-                <span>طلب اشتراك في باقة</span>
+                <span>{paymentStep ? 'بيانات التحويل والدفع الآمن' : 'الخطوة 1: اختر وسيلة الدفع'}</span>
               </h3>
               <button
                 type="button"
@@ -355,14 +412,60 @@ export default function PricingPage() {
                   الانتقال لتسجيل الدخول
                 </Link>
               </div>
-            ) : requestSentUrl ? (
-              <div className="space-y-4 text-center py-2">
-                <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto" />
-                <p className="text-xs font-bold text-slate-800 dark:text-white">
-                  تم تسجيل طلب الاشتراك! أرسل صورة التحويل إلى بوت تيليجرام لاستلام كود التفعيل فوراً:
+            ) : paymentStep ? (
+              <div className="space-y-4 py-1">
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3.5 text-xs space-y-1">
+                  <p className="font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>تم تسجيل طلبك رقم: {paymentStep.requestId}</span>
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    الباقة: <strong>{paymentStep.planName}</strong> — المبلغ:{' '}
+                    <strong>{paymentStep.priceSAR} ر.س</strong> ({paymentStep.priceEGP} ج.م)
+                  </p>
+                </div>
+
+                {/* Receiving Number / Account Box */}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2.5">
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    {paymentStep.paymentDetails.methodLabel} — {paymentStep.paymentDetails.accountLabel}:
+                  </p>
+
+                  {paymentStep.paymentDetails.accountValue ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-2.5">
+                      <span className="font-mono text-sm font-black text-primary-600 dark:text-gold-400" dir="ltr">
+                        {paymentStep.paymentDetails.accountValue}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(paymentStep.paymentDetails.accountValue);
+                          setCopiedField(true);
+                          setTimeout(() => setCopiedField(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-primary-50 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-primary-600 dark:text-gold-400"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedField ? 'تم النسخ' : 'نسخ'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs font-bold text-amber-600 dark:text-gold-400">
+                      اضغط على زر البوت بالأسفل للحصول على رقم التحويل المباشر وتأكيد الدفع فوراً.
+                    </p>
+                  )}
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    اسم المستلم: <strong className="text-slate-800 dark:text-white">{paymentStep.paymentDetails.accountHolder}</strong>
+                  </p>
+                </div>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed text-center">
+                  بعد التحويل، أرسل صورة الإيصال ورقم الطلب إلى البوت الرسمي لاستلام كود التفعيل وتفعيله مباشرة:
                 </p>
+
                 <a
-                  href={requestSentUrl}
+                  href={paymentStep.botUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#24A1DE] hover:bg-[#1E88BE] text-white py-3 text-xs font-bold shadow-md"
@@ -379,25 +482,39 @@ export default function PricingPage() {
                   </label>
                   <select
                     value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethodKey)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    <option value="STC Pay / تحويل بنكي (السعودية)">STC Pay / تحويل بنكي (السعودية)</option>
-                    <option value="فودافون كاش / إنستاباي (مصر)">فودافون كاش / إنستاباي (مصر)</option>
-                    <option value="تحويل دولي / أونلاين">تحويل دولي / أونلاين</option>
+                    <option value="stcpay">STC Pay (السعودية)</option>
+                    <option value="bank_sa">تحويل بنكي — آيبان (السعودية)</option>
+                    <option value="vodafone_cash">فودافون كاش (مصر)</option>
+                    <option value="instapay">إنستاباي InstaPay (مصر)</option>
                   </select>
                 </div>
 
+                {requestError && (
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-2.5 text-xs font-bold text-rose-600 dark:text-rose-400">
+                    {requestError}
+                  </div>
+                )}
+
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  بعد تسجيل الطلب، ستتواصل مع البوت الرسمي لإرسال إيصال الدفع والحصول على كود التفعيل لتفعيله من هذه الصفحة فوراً.
+                  عند المتابعة سيظهر لك رقم الحساب/المحفظة المعتمد للتحويل مع رقم طلب محمي لربطه باشتراكك.
                 </p>
 
                 <button
                   type="submit"
                   disabled={requestLoading}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white py-3 text-xs font-bold shadow-md"
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white py-3 text-xs font-bold shadow-md disabled:opacity-50"
                 >
-                  {requestLoading ? 'جاري تسجيل الطلب...' : 'تأكيد الطلب والمتابعة للبوت'}
+                  {requestLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>جاري تجهيز بيانات الدفع...</span>
+                    </>
+                  ) : (
+                    <span>المتابعة وعرض بيانات التحويل</span>
+                  )}
                 </button>
               </form>
             )}

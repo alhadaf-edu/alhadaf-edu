@@ -42,7 +42,7 @@ export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
 
-  const { user, profile, isAdmin, isModerator, isTeacher, logout } = useAuth();
+  const { user, profile, isAdmin, isModerator, isTeacher, isStudent, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { selectedCountry, setSelectedCountry } = useLessons();
 
@@ -244,18 +244,20 @@ export default function Navbar() {
             <span>مكتبة الفيديو</span>
           </Link>
 
-          {/* 6. الاشتراكات */}
-          <Link
-            href="/pricing"
-            className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
-              isActive('/pricing')
-                ? 'bg-white dark:bg-[#242045] text-[#F57005] dark:text-gold-400 border-gold-500/40 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Crown className="h-3.5 w-3.5 xl:h-4 xl:w-4 text-gold-500" />
-            <span>الاشتراكات</span>
-          </Link>
+          {/* 6. الاشتراكات (تظهر للطلاب فقط) */}
+          {user && isStudent && (
+            <Link
+              href="/pricing"
+              className={`flex items-center shrink-0 gap-1 px-2 py-1.5 xl:px-2.5 xl:py-1.5 2xl:px-3 2xl:py-2 text-[11px] xl:text-xs 2xl:text-[13px] font-bold rounded-xl transition-all whitespace-nowrap border ${
+                isActive('/pricing')
+                  ? 'bg-white dark:bg-[#242045] text-[#F57005] dark:text-gold-400 border-gold-500/40 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:bg-white/80 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Crown className="h-3.5 w-3.5 xl:h-4 xl:w-4 text-gold-500" />
+              <span>الاشتراكات</span>
+            </Link>
+          )}
 
           {/* 7. المقالات */}
           <Link
@@ -727,14 +729,16 @@ export default function Navbar() {
               </Link>
             )}
 
-            <Link
-              href="/pricing"
-              onClick={() => setMenuOpen(false)}
-              className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-gold-500/40 bg-amber-50 dark:bg-amber-900/20 px-4 py-2.5 text-xs font-bold text-amber-700 dark:text-gold-400"
-            >
-              <Crown className="h-4 w-4" />
-              <span>الباقات والاشتراكات</span>
-            </Link>
+            {user && isStudent && (
+              <Link
+                href="/pricing"
+                onClick={() => setMenuOpen(false)}
+                className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-gold-500/40 bg-amber-50 dark:bg-amber-900/20 px-4 py-2.5 text-xs font-bold text-amber-700 dark:text-gold-400"
+              >
+                <Crown className="h-4 w-4" />
+                <span>الباقات والاشتراكات</span>
+              </Link>
+            )}
 
             {/* ── لوحة الإدارة للمشرف بالتيليفون ── */}
             {canAccessAdmin && (

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -10,7 +10,7 @@ import { Phone, Lock, LogIn, AlertCircle, UserPlus } from 'lucide-react';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginWithIdentifier } = useAuth();
+  const { loginWithIdentifier, user, isTeacher, isAdmin, loading: authLoading } = useAuth();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -18,13 +18,19 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Close login screen immediately if already signed in
+  useEffect(() => {
+    if (!authLoading && user) {
+      router.replace(isAdmin ? '/admin' : isTeacher ? '/teacher' : '/curriculum');
+    }
+  }, [authLoading, user, isAdmin, isTeacher, router]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
       await loginWithIdentifier(identifier.trim(), password, rememberMe);
-      router.push('/curriculum');
     } catch (err: any) {
       if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
         setError('رقم الهاتف / البريد الإلكتروني أو كلمة المرور غير صحيحة.');
