@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLiveKitToken } from '@/lib/livekit';
 import { authenticateLiveClassRequest } from '@/lib/liveClassAuth';
-import { canJoinLiveClass, isLiveClassManager } from '@/lib/liveClassRecipients';
+import {
+  canJoinLiveClass,
+  isLiveClassManager,
+  isLiveClassMarkedDeleted,
+  readLiveClassDeletionState,
+} from '@/lib/liveClassRecipients';
 import { LiveClass } from '@/types';
 import { readJsonStore } from '@/lib/cloudinaryStore';
 import { db } from '@/lib/firebase';
@@ -21,6 +26,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'معرف الحصة مطلوب للانضمام.' }, { status: 400 });
     }
 
+    const deletionState = await readLiveClassDeletionState();
     const stored = await readJsonStore<LiveClass[]>('live_classes_store', []);
     let liveClass = stored.find((item) => item.id === body.classId);
     if (!liveClass && db) {
@@ -29,8 +35,7 @@ export async function POST(req: NextRequest) {
     }
     if (
       !liveClass ||
-      (liveClass as LiveClass & { isDeleted?: boolean }).isDeleted ||
-      String(liveClass.status).toLowerCase() === 'deleted' ||
+      isLiveClassMarkedDeleted(liveClass, deletionState) ||
       !canJoinLiveClass(liveClass, caller)
     ) {
       return NextResponse.json({ error: 'الحصة غير موجودة أو ليس لديك صلاحية دخولها.' }, { status: 403 });

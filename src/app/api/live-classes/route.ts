@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { CountryCode, LiveClass, TeacherProfileData } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, doc, setDoc, getDocs, deleteDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, getDoc, getDocs, deleteDoc } from 'firebase/firestore';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
 import { sendPlatformAndTelegramNotifications } from '@/lib/notify';
 import { authenticateLiveClassRequest, getLiveClassStudentProfiles } from '@/lib/liveClassAuth';
 import {
   canJoinLiveClass,
+  DELETED_LIVE_CLASSES_STORE_KEY,
   getLiveClassRecipients,
   getLiveClassRoster,
   isLiveClassManager,
+  isLiveClassMarkedDeleted,
+  readLiveClassDeletionState,
 } from '@/lib/liveClassRecipients';
 import { getUserCountry, normalizeRole } from '@/lib/rbac';
 import { normalizeSubjectName } from '@/lib/subjectPricing';
@@ -134,6 +137,8 @@ export async function GET(req: NextRequest) {
     const effectiveCountry: string | 'all' =
       caller.role === 'SUPER_ADMIN' ? requestedCountry || 'all' : caller.country;
 
+    const deletionState = await readLiveClassDeletionState();
+
     // Always try Cloudinary store first (persistent across serverless cold starts), then memory/Firestore
     let liveClasses: LiveClass[] = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
 
@@ -144,7 +149,7 @@ export async function GET(req: NextRequest) {
         const snap = await getDocs(classesRef);
         snap.forEach((docSnap) => {
           const item = docSnap.data() as LiveClass;
-          if ((item as any).isDeleted || deletedClasses.has(item.id)) return;
+          if (isLiveClassMarkedDeleted(item, deletionState) || deletedClasses.has(item.id)) return;
           list.push(item);
           const idx = memoryClasses.findIndex(m => m.id === item.id);
           if (idx >= 0) { memoryClasses[idx] = item; }
@@ -164,7 +169,9 @@ export async function GET(req: NextRequest) {
     }
 
     // Filter out deleted classes
-    liveClasses = liveClasses.filter(c => !deletedClasses.has(c.id) && !(c as any).isDeleted);
+    liveClasses = liveClasses.filter(
+      (liveClass) => !deletedClasses.has(liveClass.id) && !isLiveClassMarkedDeleted(liveClass, deletionState)
+    );
 
     // If specific id requested
     if (id) {
@@ -195,7 +202,7 @@ export async function GET(req: NextRequest) {
       count: liveClasses.length,
       country: effectiveCountry,
       classes: visibleClasses,
-      deletedIds: Array.from(deletedClasses),
+      deletedIds: Array.from(new Set(deletionState.deletedIds.concat(Array.from(deletedClasses)))),
       // Timestamp so client can detect stale cache
       syncedAt: new Date().toISOString()
     });
@@ -483,11 +490,23 @@ export async function DELETE(req: NextRequest) {
       }
       const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
       const allIds = Array.from(new Set([...memoryClasses, ...stored].map((item) => item.id)));
-      const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, []);
-      if (!saved) {
-        return NextResponse.json({ error: 'تعذر حذف الحصص من التخزين.' }, { status: 500 });
+      const deletionState = await readLiveClassDeletionState();
+      const deletedBefore = new Date().toISOString();
+      const savedDeletionState = await writeJsonStore(
+        DELETED_LIVE_CLASSES_STORE_KEY,
+        {
+          deletedIds: Array.from(new Set([...deletionState.deletedIds, ...allIds])),
+          deletedBefore,
+        }
+      );
+      if (!savedDeletionState) {
+        return NextResponse.json({ error: 'تعذر حفظ علامة حذف الحصص؛ لم يتم تأكيد الحذف.' }, { status: 500 });
       }
       allIds.forEach(cid => deletedClasses.add(cid));
+      const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, []);
+      if (!saved) {
+        console.warn('Live class list cleanup failed; persistent deletion markers remain active.');
+      }
       memoryClasses.splice(0, memoryClasses.length); // clear array in place
 
       if (db) {
@@ -517,7 +536,11 @@ export async function DELETE(req: NextRequest) {
     }
 
     const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
-    const liveClass = stored.find((item) => item.id === id) || memoryClasses.find((item) => item.id === id);
+    let liveClass = stored.find((item) => item.id === id) || memoryClasses.find((item) => item.id === id);
+    if (!liveClass && db) {
+      const snapshot = await getDoc(doc(db, 'live_classes', id));
+      if (snapshot.exists()) liveClass = snapshot.data() as LiveClass;
+    }
     if (!liveClass) {
       return NextResponse.json({ error: 'الحصة غير موجودة.' }, { status: 404 });
     }
@@ -525,20 +548,35 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'ليس لديك صلاحية حذف هذه الحصة.' }, { status: 403 });
     }
 
-    const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, stored.filter((m) => m.id !== id));
-    if (!saved) {
-      return NextResponse.json({ error: 'تعذر حذف الحصة من التخزين.' }, { status: 500 });
+    const deletionState = await readLiveClassDeletionState();
+    const savedDeletionState = await writeJsonStore(
+      DELETED_LIVE_CLASSES_STORE_KEY,
+      { ...deletionState, deletedIds: Array.from(new Set([...deletionState.deletedIds, id])) }
+    );
+    if (!savedDeletionState) {
+      return NextResponse.json({ error: 'تعذر حفظ علامة حذف الحصة؛ لم يتم تأكيد الحذف.' }, { status: 500 });
     }
     deletedClasses.add(id);
     const idx = memoryClasses.findIndex(m => m.id === id);
     if (idx >= 0) memoryClasses.splice(idx, 1);
 
+    const remainingClasses = stored.concat(
+      memoryClasses.filter((item) => !stored.some((storedItem) => storedItem.id === item.id))
+    ).filter((item) => item.id !== id);
+    const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, remainingClasses);
+    if (!saved) {
+      console.warn(`Live class ${id} was hidden using its deletion marker, but list cleanup failed.`);
+    }
     if (db) {
-      setDoc(
-        doc(db, 'live_classes', id),
-        { isDeleted: true, status: 'deleted', updatedAt: new Date().toISOString() },
-        { merge: true }
-      ).catch((error) => console.warn('Live class Firestore deletion marker failed:', error));
+      try {
+        await setDoc(
+          doc(db, 'live_classes', id),
+          { isDeleted: true, status: 'deleted', updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      } catch (error) {
+        console.warn('Live class Firestore deletion marker failed:', error);
+      }
     }
 
     return NextResponse.json({

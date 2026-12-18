@@ -65,8 +65,6 @@ import {
   ExternalLink
 } from 'lucide-react';
 import Link from 'next/link';
-import { storage } from '@/lib/firebase';
-import { ref as sRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { getLiveClassAuthHeaders } from '@/lib/liveClassClient';
 
 interface ChatMessage {
@@ -323,6 +321,32 @@ export default function LiveClassRoomPage() {
 
     loadClass();
   }, [classId, user, router]);
+
+  useEffect(() => {
+    if (!classData?.id || !user) return;
+
+    let active = true;
+    let redirected = false;
+    const verifyClassStillExists = async () => {
+      try {
+        const headers = await getLiveClassAuthHeaders(user);
+        const response = await fetch(`/api/live-classes?id=${encodeURIComponent(classData.id)}`, { headers });
+        if (active && !redirected && response.status === 404) {
+          redirected = true;
+          setToastMsg('تم حذف هذه الحصة، وسيتم إخراجك منها.');
+          router.replace('/live-classes');
+        }
+      } catch (error) {
+        console.error('Could not verify live class status:', error);
+      }
+    };
+
+    const interval = setInterval(verifyClassStillExists, 10000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [classData?.id, user, router]);
 
   // Update participants list helper
   const syncParticipantsList = useCallback((room: Room) => {
@@ -1249,7 +1273,7 @@ export default function LiveClassRoomPage() {
     showToast('🧹 تم مسح السبورة البيضاء');
   };
 
-  // ========== FILE SHARING HANDLERS — Upload to Cloudinary / Firebase Storage then share URL ==========
+  // ========== FILE SHARING HANDLERS — Upload directly to Cloudinary then share URL ==========
   const handleFileShare = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1270,40 +1294,61 @@ export default function LiveClassRoomPage() {
     showToast('⏳ جاري رفع الملف وتجهيزه للعرض عند جميع الطلاب...');
 
     try {
-      let fileUrl = '';
+      if (!user || !classId) {
+        throw new Error('تعذر التحقق من صلاحية مشاركة الملف.');
+      }
 
-      // 1. Try Cloudinary upload first
-      try {
-        const formData = new FormData();
-        formData.append('file', file);
-        const uploadRes = await fetch('/api/cloudinary/upload', { method: 'POST', body: formData });
-        if (uploadRes.ok) {
-          const uploadData = await uploadRes.json();
-          if (uploadData?.url) {
-            fileUrl = uploadData.url;
-          }
+      const authHeaders = await getLiveClassAuthHeaders(user);
+      const signatureResponse = await fetch('/api/live-classes/upload-signature', {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classId }),
+      });
+      const signatureData = await signatureResponse.json();
+      if (!signatureResponse.ok) {
+        throw new Error(signatureData.error || 'تعذر التحقق من صلاحية رفع الملف.');
+      }
+
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const initialResourceType = isPdf
+        ? 'image'
+        : file.type.startsWith('image/')
+          ? 'image'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : 'raw';
+      const resourceTypes = isPdf ? ['image', 'raw'] : [initialResourceType];
+      let uploadData: { secure_url?: string; url?: string; error?: { message?: string } } | undefined;
+      let lastUploadError = 'تعذر رفع الملف إلى Cloudinary.';
+
+      for (const resourceType of resourceTypes) {
+        const uploadFormData = new FormData();
+        uploadFormData.append('file', file);
+        uploadFormData.append('api_key', signatureData.apiKey);
+        uploadFormData.append('timestamp', String(signatureData.timestamp));
+        uploadFormData.append('folder', signatureData.folder);
+        uploadFormData.append('signature', signatureData.signature);
+
+        const uploadResponse = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(signatureData.cloudName)}/${resourceType}/upload`,
+          { method: 'POST', body: uploadFormData }
+        );
+        const result = await uploadResponse.json();
+        if (uploadResponse.ok && (result.secure_url || result.url)) {
+          uploadData = result;
+          break;
         }
-      } catch (cErr) {
-        console.warn('Cloudinary upload attempt failed:', cErr);
+        lastUploadError = result.error?.message || `فشل رفع الملف إلى Cloudinary (${uploadResponse.status}).`;
       }
 
-      // 2. Secondary fallback: Firebase Storage (100% reliable HTTPS CDN)
-      if (!fileUrl && storage) {
-        try {
-          const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-          const storageFileRef = sRef(storage, `live_shares/${safeName}`);
-          const uploadResult = await uploadBytes(storageFileRef, file);
-          fileUrl = await getDownloadURL(uploadResult.ref);
-        } catch (fsErr) {
-          console.warn('Firebase storage upload fallback failed:', fsErr);
-        }
-      }
+      const fileUrl = uploadData?.secure_url || uploadData?.url;
+      if (!fileUrl) throw new Error(lastUploadError);
 
-      if (!fileUrl) {
-        throw new Error('تعذر رفع الملف إلى رابط عام؛ لم تتم مشاركته مع الطلاب.');
-      }
-
-      const fileInfo = { name: file.name, type: file.type, url: fileUrl };
+      const fileInfo = {
+        name: file.name,
+        type: isPdf ? 'application/pdf' : file.type,
+        url: fileUrl,
+      };
       let isPublicHttpsUrl = false;
       try {
         isPublicHttpsUrl = new URL(fileUrl).protocol === 'https:';
@@ -2013,7 +2058,7 @@ export default function LiveClassRoomPage() {
                 {sharedFile.type.startsWith('image/') ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={sharedFile.url} alt={sharedFile.name} className="max-w-full max-h-full object-contain" />
-                ) : sharedFile.type === 'application/pdf' ? (
+                ) : sharedFile.type === 'application/pdf' || /\.pdf$/i.test(sharedFile.name) ? (
                   <iframe src={sharedFile.url} className="w-full h-full border-0 rounded-2xl" title={sharedFile.name} />
                 ) : (
                   <div className="text-center p-8 space-y-4">
