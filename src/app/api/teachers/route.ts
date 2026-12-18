@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   try {
     const uid = req.nextUrl.searchParams.get('uid');
     const country = req.nextUrl.searchParams.get('country');
-    const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, [], { throwOnError: true });
 
     if (uid) {
       const teacher = teachers
@@ -34,8 +34,9 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json({ ok: true, teachers: Array.from(latestByUid.values()) });
-  } catch {
-    return NextResponse.json({ ok: false, teachers: [] });
+  } catch (error) {
+    console.error('Teacher profile read failed:', error);
+    return NextResponse.json({ ok: false, error: 'تعذر تحميل ملفات المعلمين من التخزين.', teachers: [] }, { status: 500 });
   }
 }
 
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'ليس لديك صلاحية تعديل ملف هذا المعلم.' }, { status: 403 });
     }
 
-    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, [], { throwOnError: true });
     const idx = existing.findIndex((t) => t.uid === uid);
     const current = idx >= 0 ? existing[idx] : undefined;
     const subjects: string[] = Array.isArray(body?.subjects)
@@ -105,7 +106,8 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ ok: true, teacher: profileData });
-  } catch {
+  } catch (error) {
+    console.error('Teacher profile save failed:', error);
     return NextResponse.json({ ok: false, error: 'حدث خطأ أثناء حفظ البيانات.' }, { status: 500 });
   }
 }
@@ -123,7 +125,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
     }
 
-    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, [], { throwOnError: true });
     const idx = existing.findIndex((t) => t.uid === uid);
     if (idx === -1) {
       return NextResponse.json({ ok: false, error: 'المعلم غير موجود.' }, { status: 404 });
@@ -141,7 +143,8 @@ export async function PATCH(req: NextRequest) {
     existing[idx] = updated;
     await writeJsonStore(TEACHERS_KEY, existing);
     return NextResponse.json({ ok: true, teacher: updated });
-  } catch {
+  } catch (error) {
+    console.error('Teacher pricing update failed:', error);
     return NextResponse.json({ ok: false, error: 'تعذر تحديث الأسعار.' }, { status: 500 });
   }
 }

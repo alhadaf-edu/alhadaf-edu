@@ -27,6 +27,7 @@ import {
   MessageSquare,
   Send,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 
 export default function TeacherDashboardPage() {
@@ -44,6 +45,7 @@ export default function TeacherDashboardPage() {
     }
   }, []);
   const [notice, setNotice] = useState('');
+  const [noticeIsError, setNoticeIsError] = useState(false);
 
   // Teacher's locked country
   const teacherCountry: CountryCode = (profile?.country || 'sa') as CountryCode;
@@ -58,6 +60,9 @@ export default function TeacherDashboardPage() {
   const [demoTitle, setDemoTitle] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [teacherProfileLoading, setTeacherProfileLoading] = useState(false);
+  const [teacherProfileLoaded, setTeacherProfileLoaded] = useState(false);
+  const [teacherProfileLoadError, setTeacherProfileLoadError] = useState('');
   const [teacherPhoto, setTeacherPhoto] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [teacherStages, setTeacherStages] = useState<StageType[]>([]);
@@ -95,40 +100,64 @@ export default function TeacherDashboardPage() {
 
   const loadTeacherData = useCallback(async () => {
     if (!profile?.uid) return;
+    setTeacherProfileLoading(true);
+    setTeacherProfileLoaded(false);
+    setTeacherProfileLoadError('');
     try {
-      const [tRes, bRes, pRes, payRes] = await Promise.all([
-        fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
-        fetch(`/api/bookings?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
-        fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
-        fetch(`/api/teacher-payouts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }),
+      const teacherResponse = await fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, {
+        cache: 'no-store',
+      });
+      const teacherData = await teacherResponse.json();
+      if (!teacherResponse.ok || !teacherData?.ok) {
+        throw new Error(teacherData?.error || 'تعذر تحميل ملف المعلم من الخادم.');
+      }
+
+      const savedTeacher = teacherData.teacher;
+      setBio(savedTeacher?.bio || '');
+      setSubjectsText((savedTeacher?.subjects || []).join('، '));
+      setExperienceYears(savedTeacher?.experienceYears || 3);
+      setDemoVideos(savedTeacher?.demoVideos || []);
+      setTeacherPhoto(savedTeacher?.photoURL || profile?.photoURL || '');
+      setTeacherStages(Array.isArray(savedTeacher?.stages)
+        ? savedTeacher.stages
+        : profile?.stage ? [profile.stage] : []);
+      setTeacherGrades(Array.isArray(savedTeacher?.grades)
+        ? savedTeacher.grades
+        : profile?.gradeNumber ? [Number(profile.gradeNumber)] : []);
+      if (savedTeacher?.payoutMethod) setPayoutMethod(savedTeacher.payoutMethod);
+      setPayoutAccount(savedTeacher?.payoutAccount || '');
+      setPayoutHolderName(savedTeacher?.payoutHolderName || '');
+      setTeacherProfileLoaded(true);
+
+      const requests = await Promise.allSettled([
+        fetch(`/api/bookings?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }).then((r) => r.json()),
+        fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }).then((r) => r.json()),
+        fetch(`/api/teacher-payouts?teacherUid=${encodeURIComponent(profile.uid)}`, { cache: 'no-store' }).then((r) => r.json()),
       ]);
-      const [tData, bData, pData, payData] = await Promise.all([tRes.json(), bRes.json(), pRes.json(), payRes.json()]);
-      if (tData?.ok && tData?.teacher) {
-        setBio(tData.teacher.bio || '');
-        setSubjectsText((tData.teacher.subjects || []).join('، '));
-        setExperienceYears(tData.teacher.experienceYears || 3);
-        setDemoVideos(tData.teacher.demoVideos || []);
-        setTeacherPhoto(tData.teacher.photoURL || profile?.photoURL || '');
-        setTeacherStages(Array.isArray(tData.teacher.stages) ? tData.teacher.stages : []);
-        setTeacherGrades(Array.isArray(tData.teacher.grades) ? tData.teacher.grades : []);
-        if (tData.teacher.payoutMethod) setPayoutMethod(tData.teacher.payoutMethod);
-        setPayoutAccount(tData.teacher.payoutAccount || '');
-        setPayoutHolderName(tData.teacher.payoutHolderName || '');
-      } else if (profile?.photoURL) {
-        setTeacherPhoto(profile.photoURL);
+      const [bookingsResult, postsResult, payoutsResult] = requests;
+      if (bookingsResult.status === 'fulfilled' && bookingsResult.value?.ok && Array.isArray(bookingsResult.value.bookings)) {
+        setBookings(bookingsResult.value.bookings);
       }
-      if (bData?.ok && Array.isArray(bData.bookings)) {
-        setBookings(bData.bookings);
+      if (postsResult.status === 'fulfilled' && postsResult.value?.ok && Array.isArray(postsResult.value.posts)) {
+        setPosts(postsResult.value.posts);
       }
-      if (pData?.ok && Array.isArray(pData.posts)) {
-        setPosts(pData.posts);
+      if (payoutsResult.status === 'fulfilled' && payoutsResult.value?.ok) {
+        if (payoutsResult.value.summary) setEarningsSummary(payoutsResult.value.summary);
+        if (Array.isArray(payoutsResult.value.payouts)) setTeacherPayouts(payoutsResult.value.payouts);
       }
-      if (payData?.ok) {
-        if (payData.summary) setEarningsSummary(payData.summary);
-        if (Array.isArray(payData.payouts)) setTeacherPayouts(payData.payouts);
-      }
-    } catch {}
-  }, [profile?.uid]);
+      requests.forEach((result) => {
+        if (result.status === 'rejected') {
+          console.error('Could not load supplementary teacher dashboard data:', result.reason);
+        }
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تعذر تحميل ملف المعلم.';
+      setTeacherProfileLoadError(message);
+      console.error('Could not load teacher profile:', error);
+    } finally {
+      setTeacherProfileLoading(false);
+    }
+  }, [profile?.uid, profile?.photoURL, profile?.stage, profile?.gradeNumber]);
 
   const refreshBookings = useCallback(async () => {
     if (!profile?.uid) return;
@@ -256,8 +285,9 @@ export default function TeacherDashboardPage() {
   );
   const quizSubjects = getSubjectsForCountry(teacherCountry, newQuiz.stage, newQuiz.gradeNumber);
 
-  const showNotice = (msg: string) => {
+  const showNotice = (msg: string, isError = false) => {
     setNotice(msg);
+    setNoticeIsError(isError);
     setTimeout(() => setNotice(''), 4000);
   };
 
@@ -439,8 +469,14 @@ export default function TeacherDashboardPage() {
         </div>
 
         {notice && (
-          <div className="flex items-center gap-2 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-4 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <div className={`flex items-center gap-2 rounded-2xl p-4 text-xs font-bold ${
+            noticeIsError
+              ? 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+              : 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+          }`}>
+            {noticeIsError
+              ? <AlertCircle className="h-4 w-4 shrink-0" />
+              : <CheckCircle2 className="h-4 w-4 shrink-0" />}
             <span>{notice}</span>
           </div>
         )}
@@ -1020,6 +1056,22 @@ export default function TeacherDashboardPage() {
         {/* Tab 4: Teacher Public Profile Editor */}
         {activeTab === 'profile' && (
           <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm space-y-5">
+            {teacherProfileLoading && (
+              <p role="status" className="text-sm font-bold text-slate-500">جارٍ تحميل ملف المعلم المحفوظ...</p>
+            )}
+            {teacherProfileLoadError && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+                <span>{teacherProfileLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTeacherData()}
+                  disabled={teacherProfileLoading}
+                  className="rounded-lg bg-rose-600 px-4 py-2 text-white disabled:opacity-50"
+                >
+                  إعادة تحميل الملف
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-4">
               <div>
                 <h3 className="text-base font-black text-slate-900 dark:text-white">
@@ -1311,9 +1363,13 @@ export default function TeacherDashboardPage() {
 
             <button
               type="button"
-              disabled={savingProfile}
+              disabled={savingProfile || teacherProfileLoading || !teacherProfileLoaded}
               onClick={async () => {
                 if (!profile || !user) return;
+                if (!teacherProfileLoaded) {
+                  showNotice('يجب تحميل ملف المعلم من الخادم قبل حفظ التعديلات.', true);
+                  return;
+                }
                 setSavingProfile(true);
                 try {
                   const subjects = subjectsText
@@ -1347,25 +1403,46 @@ export default function TeacherDashboardPage() {
                   if (!res.ok || !d?.ok) {
                     throw new Error(d?.error || 'تعذر حفظ ملفك الشخصي.');
                   }
-                  await updateUserProfile({ role: 'teacher', accountType: 'teacher' });
-                  if (d.teacher) {
-                    setBio(d.teacher.bio || '');
-                    setSubjectsText((d.teacher.subjects || []).join('، '));
-                    setTeacherStages(d.teacher.stages || []);
-                    setTeacherGrades(d.teacher.grades || []);
-                    setDemoVideos(d.teacher.demoVideos || []);
+                  const verifyResponse = await fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, {
+                    cache: 'no-store',
+                  });
+                  const verifyData = await verifyResponse.json();
+                  if (!verifyResponse.ok || !verifyData?.ok || !verifyData?.teacher) {
+                    throw new Error(verifyData?.error || 'تم إرسال الحفظ لكن تعذر التحقق من الملف المحفوظ. أعد تحميل الملف قبل المحاولة مرة أخرى.');
                   }
+                  const savedTeacher = verifyData.teacher;
+                  const savedSubjects: string[] = Array.isArray(savedTeacher.subjects) ? savedTeacher.subjects : [];
+                  if (savedTeacher.bio !== bio.trim()
+                    || subjects.some((subject) => !savedSubjects.some((savedSubject) => savedSubject.trim() === subject))
+                    || JSON.stringify(savedTeacher.stages || []) !== JSON.stringify(teacherStages)
+                    || JSON.stringify(savedTeacher.grades || []) !== JSON.stringify(teacherGrades)
+                    || savedTeacher.experienceYears !== experienceYears
+                    || JSON.stringify(savedTeacher.demoVideos || []) !== JSON.stringify(demoVideos)
+                    || savedTeacher.payoutMethod !== payoutMethod
+                    || savedTeacher.payoutAccount !== payoutAccount.trim()
+                    || savedTeacher.payoutHolderName !== payoutHolderName.trim()
+                    || (subjects.length === 0 && savedSubjects.length > 0)) {
+                    throw new Error('لم تتطابق البيانات المحفوظة مع التعديلات. أعد تحميل الملف وحاول مرة أخرى.');
+                  }
+                  await updateUserProfile({ role: 'teacher', accountType: 'teacher' });
+                  setBio(savedTeacher.bio || '');
+                  setSubjectsText((savedTeacher.subjects || []).join('، '));
+                  setTeacherStages(savedTeacher.stages || []);
+                  setTeacherGrades(savedTeacher.grades || []);
+                  setDemoVideos(savedTeacher.demoVideos || []);
+                  setTeacherPhoto(savedTeacher.photoURL || profile.photoURL || '');
+                  setTeacherProfileLoaded(true);
                   showNotice('تم حفظ ملفك الشخصي وتحديثه للطلاب بنجاح!');
                 } catch (error) {
-                  showNotice(error instanceof Error ? error.message : 'تعذر حفظ ملفك الشخصي.');
+                  showNotice(error instanceof Error ? error.message : 'تعذر حفظ ملفك الشخصي.', true);
                 } finally {
                   setSavingProfile(false);
                 }
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 text-xs font-bold shadow"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 text-xs font-bold shadow disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              <span>{savingProfile ? 'جاري الحفظ...' : 'حفظ ونشر ملفي الشخصي'}</span>
+              <span>{savingProfile ? 'جارٍ حفظ وتحديث الملف...' : 'حفظ وتحديث الملف الشخصي'}</span>
             </button>
           </div>
         )}

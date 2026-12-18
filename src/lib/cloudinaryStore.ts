@@ -8,7 +8,11 @@ function getBasicAuthHeader(): string {
   return `Basic ${Buffer.from(`${API_KEY}:${API_SECRET}`).toString('base64')}`;
 }
 
-export async function readJsonStore<T>(key: string, fallback: T): Promise<T> {
+export async function readJsonStore<T>(
+  key: string,
+  fallback: T,
+  options: { throwOnError?: boolean } = {}
+): Promise<T> {
   try {
     const publicId = `alhadaf_db/${key}.json`;
     const listRes = await fetch(
@@ -20,7 +24,10 @@ export async function readJsonStore<T>(key: string, fallback: T): Promise<T> {
       }
     );
 
-    if (!listRes.ok) return fallback;
+    if (!listRes.ok) {
+      if (options.throwOnError) throw new Error(`Cloudinary resource lookup failed with status ${listRes.status}.`);
+      return fallback;
+    }
     const listData = await listRes.json();
     const resources = Array.isArray(listData?.resources) ? listData.resources : [];
     const match = resources.find((r: any) => r.public_id === publicId);
@@ -30,10 +37,14 @@ export async function readJsonStore<T>(key: string, fallback: T): Promise<T> {
       cache: 'no-store',
       signal: AbortSignal.timeout(5000),
     });
-    if (!fileRes.ok) return fallback;
+    if (!fileRes.ok) {
+      if (options.throwOnError) throw new Error(`Cloudinary file read failed with status ${fileRes.status}.`);
+      return fallback;
+    }
     return (await fileRes.json()) as T;
   } catch (err) {
     console.warn(`Cloudinary readJsonStore(${key}) warning:`, err);
+    if (options.throwOnError) throw err;
     return fallback;
   }
 }
