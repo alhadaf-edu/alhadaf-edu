@@ -56,9 +56,9 @@ export function canJoinLiveClass(
     return (liveClass.recipientStudentIds || []).includes(user.uid);
   }
   return (
-    user.country === liveClass.countryId &&
-    user.gradeNumber === liveClass.gradeNumber &&
-    user.stage === liveClass.stage
+    (user.country === liveClass.countryId || liveClass.countryId === 'general') &&
+    (!user.gradeNumber || user.gradeNumber === liveClass.gradeNumber) &&
+    (!user.stage || user.stage === liveClass.stage)
   );
 }
 

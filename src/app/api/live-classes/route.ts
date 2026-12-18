@@ -31,9 +31,10 @@ async function notifyStudentsAboutLiveClass(
         !profile.uid ||
         normalizeRole(profile.role, profile.email) !== 'STUDENT' ||
         String(profile.status || '').toLowerCase() === 'banned' ||
-        getUserCountry(profile) !== liveClass.countryId ||
-        Number(profile.gradeNumber ?? profile.gradeId) !== liveClass.gradeNumber ||
-        profile.stage !== liveClass.stage
+        (getUserCountry(profile) !== liveClass.countryId && liveClass.countryId !== 'general') ||
+        (Number(profile.gradeNumber ?? profile.gradeId) > 0 &&
+          Number(profile.gradeNumber ?? profile.gradeId) !== liveClass.gradeNumber) ||
+        (profile.stage && profile.stage !== liveClass.stage)
       ) {
         continue;
       }
@@ -180,7 +181,7 @@ export async function GET(req: NextRequest) {
 
     // Country filter
     if (effectiveCountry !== 'all') {
-      liveClasses = liveClasses.filter(c => c.countryId === effectiveCountry);
+      liveClasses = liveClasses.filter(c => c.countryId === effectiveCountry || c.countryId === 'general');
     }
 
     liveClasses = liveClasses.filter((liveClass) => canJoinLiveClass(liveClass, caller));

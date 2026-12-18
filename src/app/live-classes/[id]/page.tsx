@@ -379,6 +379,36 @@ export default function LiveClassRoomPage() {
     setParticipants(list);
   }, [isSupervisorForThisClass, isSuperAdmin, isCountrySupervisor, isTeacher, profile, user]);
 
+  const attendeesCountSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueAttendeesCountSync = useCallback((room: Room) => {
+    if (!isSupervisorForThisClass || !classData?.id || !user) return;
+    if (attendeesCountSyncTimer.current) clearTimeout(attendeesCountSyncTimer.current);
+    attendeesCountSyncTimer.current = setTimeout(() => {
+      void (async () => {
+        try {
+          const headers = await getLiveClassAuthHeaders(user);
+          const response = await fetch('/api/live-classes', {
+            method: 'PUT',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: classData.id,
+              updates: { attendeesCount: room.remoteParticipants.size + 1 },
+            }),
+          });
+          if (!response.ok) {
+            console.error('Could not update live class attendee count.');
+          }
+        } catch (error) {
+          console.error('Could not update live class attendee count:', error);
+        }
+      })();
+    }, 500);
+  }, [classData?.id, isSupervisorForThisClass, user]);
+
+  useEffect(() => () => {
+    if (attendeesCountSyncTimer.current) clearTimeout(attendeesCountSyncTimer.current);
+  }, []);
+
   // Keep ref synced so connection effect uses latest without re-connecting
   syncParticipantsRef.current = syncParticipantsList;
 
@@ -432,6 +462,7 @@ export default function LiveClassRoomPage() {
             setConnectionStatus('connected');
             showToast('🟢 تم الاتصال بالغرفة الافتراضية بنجاح!');
             syncParticipantsRef.current?.(room);
+            queueAttendeesCountSync(room);
 
             // Transition class status to 'live'
             if (isSupervisorRef.current && (classData.status || '').toLowerCase() === 'scheduled') {
@@ -469,11 +500,13 @@ export default function LiveClassRoomPage() {
           .on(RoomEvent.ParticipantConnected, (p: RemoteParticipant) => {
             if (!isMounted) return;
             syncParticipantsRef.current?.(room);
+            queueAttendeesCountSync(room);
             showToast(`👋 انضم ${p.name || 'مشارك جديد'} إلى الحصة`);
           })
           .on(RoomEvent.ParticipantDisconnected, () => {
             if (!isMounted) return;
             syncParticipantsRef.current?.(room);
+            queueAttendeesCountSync(room);
           })
           .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
             if (!isMounted) return;
@@ -791,6 +824,10 @@ export default function LiveClassRoomPage() {
       showToast('⚠️ لم يتم الاتصال بالغرفة بعد — انتظر قليلاً');
       return;
     }
+    if (room.state !== 'connected') {
+      showToast('⚠️ الاتصال بالحصة غير مستقر — انتظر حتى يعود الاتصال.');
+      return;
+    }
 
     showToast('⏳ جاري طلب إذن مشاركة الشاشة وبث الصوت...');
 
@@ -812,11 +849,16 @@ export default function LiveClassRoomPage() {
         audio: true, // بث صوت النظام الداخلي (System/Tab audio)
         contentHint: 'detail',
       });
+      const screenPublication = pub || Array.from(room.localParticipant.videoTrackPublications.values())
+        .find((publication) => publication.source === Track.Source.ScreenShare);
+      if (!screenPublication?.videoTrack) {
+        throw new Error('LiveKit did not publish the captured screen track.');
+      }
 
       // Ensure microphone is active for simultaneous voice/external narration
       await ensureMicActive();
 
-      const mediaTrack = pub?.videoTrack?.mediaStreamTrack;
+      const mediaTrack = screenPublication.videoTrack.mediaStreamTrack;
       if (mediaTrack) {
         mediaTrack.onended = () => {
           setScreenTrack(null);
@@ -832,12 +874,10 @@ export default function LiveClassRoomPage() {
           room.localParticipant?.setScreenShareEnabled(false).catch(() => {});
         };
       }
-      if (pub?.videoTrack) {
-        setScreenTrack(pub.videoTrack);
-        setIsScreenSharing(true);
-        setScreenSharePresenter(profileNameRef.current);
-        showToast('🖥️ تم بدء مشاركة الشاشة وصوت الجهاز والمايك لجميع الحاضرين 🔊');
-      }
+      setScreenTrack(screenPublication.videoTrack);
+      setIsScreenSharing(true);
+      setScreenSharePresenter(profileNameRef.current);
+      showToast('🖥️ تم بدء مشاركة الشاشة وصوت الجهاز والمايك لجميع الحاضرين 🔊');
       return; // success — exit
     } catch (err1: any) {
       // If user explicitly cancelled or denied permission — stop here
@@ -1215,6 +1255,12 @@ export default function LiveClassRoomPage() {
     if (!file) return;
     e.target.value = '';
 
+    const room = roomRef.current;
+    if (!room?.localParticipant || room.state !== 'connected') {
+      showToast('لا يمكن مشاركة الملف قبل الاتصال بالحصة.');
+      return;
+    }
+
     // Limit to 25MB
     if (file.size > 25 * 1024 * 1024) {
       showToast('⚠️ حجم الملف كبير جداً — الحد الأقصى 25 ميجابايت');
@@ -1253,26 +1299,32 @@ export default function LiveClassRoomPage() {
         }
       }
 
-      // 3. Fallback to local object URL only if completely offline
       if (!fileUrl) {
-        fileUrl = URL.createObjectURL(file);
-        showToast('⚠️ تم فتح الملف محلياً (تأكد من الاتصال بالإنترنت لمشاركته للطلاب)');
+        throw new Error('تعذر رفع الملف إلى رابط عام؛ لم تتم مشاركته مع الطلاب.');
       }
 
       const fileInfo = { name: file.name, type: file.type, url: fileUrl };
+      let isPublicHttpsUrl = false;
+      try {
+        isPublicHttpsUrl = new URL(fileUrl).protocol === 'https:';
+      } catch {
+        isPublicHttpsUrl = false;
+      }
+      if (!isPublicHttpsUrl) {
+        throw new Error('رابط الملف غير صالح للمشاركة؛ يجب أن يكون رابطًا عامًا آمنًا.');
+      }
+      if (room.state !== 'connected' || !room.localParticipant) {
+        throw new Error('انقطع الاتصال بالحصة أثناء رفع الملف؛ أعد المحاولة بعد الاتصال.');
+      }
+      const payload = new TextEncoder().encode(JSON.stringify({ type: 'file_share', file: fileInfo }));
+      await room.localParticipant.publishData(payload, { reliable: true });
+
       setSharedFile(fileInfo);
       setActiveStageView('file');
-
-      // Share URL via DataChannel to all students
-      const room = roomRef.current;
-      if (room?.localParticipant) {
-        const payload = new TextEncoder().encode(JSON.stringify({ type: 'file_share', file: fileInfo }));
-        room.localParticipant.publishData(payload, { reliable: true }).catch(() => {});
-      }
       showToast(`📄 تم مشاركة الملف بنجاح لجميع الحاضرين: ${file.name}`);
     } catch (err) {
       console.warn('File share error:', err);
-      showToast('⚠️ فشلت مشاركة الملف — يرجى المحاولة مرة أخرى');
+      showToast(err instanceof Error ? err.message : 'فشلت مشاركة الملف — يرجى المحاولة مرة أخرى');
     }
   };
 

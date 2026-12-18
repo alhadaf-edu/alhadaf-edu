@@ -332,18 +332,22 @@ export default function LiveClassesPage() {
   // Filter Classes
   const countryObj = ARAB_COUNTRIES.find(c => (c.code || c.id) === (isSuperAdmin ? selectedCountryFilter : userCountry));
   const stagesForSelected = getStagesForCountry(formCountry);
-  const allSubjectsForSelected = getSubjectsForCountry(formCountry, formStage, formGrade);
   const subjectsForSelected = isTeacher
-    ? allSubjectsForSelected.filter((subject) =>
-        teacherSubjects.some((teacherSubject) =>
-          normalizeSubjectName(teacherSubject) === normalizeSubjectName(subject.name)
-        )
-      )
-    : allSubjectsForSelected;
+    ? Array.from(new Map(
+        teacherSubjects
+          .map((name) => name.trim())
+          .filter(Boolean)
+          .map((name) => [normalizeSubjectName(name), { id: normalizeSubjectName(name), name }])
+      ).values())
+    : getSubjectsForCountry(formCountry, formStage, formGrade);
 
   const filteredClasses = classes.filter(item => {
     // Country Filter
-    if (selectedCountryFilter !== 'all' && item.countryId !== selectedCountryFilter) {
+    if (
+      selectedCountryFilter !== 'all' &&
+      item.countryId !== selectedCountryFilter &&
+      item.countryId !== 'general'
+    ) {
       return false;
     }
     const statusNormalized = (item.status || '').toLowerCase();
@@ -951,7 +955,7 @@ export default function LiveClassesPage() {
                     ))}
                   </select>
                   {isTeacher && subjectsForSelected.length === 0 && (
-                    <p className="mt-1 text-xs text-amber-300">لا توجد مادة مسجلة لك في هذا الصف؛ اختر صفًا آخر أو حدّث مواد ملفك.</p>
+                    <p className="mt-1 text-xs text-amber-300">لا توجد مواد مسجلة في ملفك كمعلم؛ حدّث ملفك أو أعد تسجيل الدخول.</p>
                   )}
                 </div>
                 <div>
