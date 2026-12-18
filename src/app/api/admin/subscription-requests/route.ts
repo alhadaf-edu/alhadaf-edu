@@ -24,7 +24,10 @@ export async function GET(req: NextRequest) {
 
     const requests = await readJsonStore<any[]>(REQUESTS_KEY, []);
     requests.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    return NextResponse.json({ ok: true, requests });
+    return NextResponse.json({
+      ok: true,
+      requests: requests.filter((request) => request.status !== 'awaiting_receipt'),
+    });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, requests: [], error: err?.message || 'تعذر جلب الطلبات.' },
@@ -54,12 +57,25 @@ export async function POST(req: NextRequest) {
 
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
     const requests = await readJsonStore<any[]>(REQUESTS_KEY, []);
+    const requestItem = requests.find((item) => item.id === requestId);
 
     if (action === 'reject') {
       const updatedReqs = requests.map((r) =>
         r.id === requestId ? { ...r, status: 'rejected' } : r
       );
-      await writeJsonStore(REQUESTS_KEY, updatedReqs);
+      if (!await writeJsonStore(REQUESTS_KEY, updatedReqs)) {
+        return NextResponse.json({ ok: false, error: 'تعذر حفظ قرار الرفض.' }, { status: 500 });
+      }
+
+      if (requestItem?.requestType === 'booking_payment') {
+        await sendPlatformAndTelegramNotification({
+          userId: requestItem.uid,
+          telegramId: requestItem.telegramId,
+          title: 'إيصال دفع الحصة يحتاج إلى مراجعة',
+          body: 'تعذر اعتماد إيصال الحصة. يرجى التواصل مع الإدارة أو إرسال إيصال واضح جديد من صفحة الحجز.',
+          link: '/inbox?tab=bookings',
+        });
+      }
 
       if (botToken && chatId) {
         await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
@@ -80,6 +96,82 @@ export async function POST(req: NextRequest) {
 
     // ── Direct Activation (no activation code required) ──────────────────
     if (action === 'activate_direct') {
+      if (requestItem?.requestType === 'booking_payment') {
+        if (requestItem.status !== 'pending_review') {
+          return NextResponse.json(
+            { ok: false, error: 'لا يوجد إيصال حصة بانتظار المراجعة.' },
+            { status: 409 }
+          );
+        }
+
+        const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
+        const bookingIndex = bookings.findIndex(
+          (booking) =>
+            booking.id === requestItem.bookingId &&
+            booking.studentUid === requestItem.uid &&
+            booking.status === 'approved_awaiting_payment'
+        );
+        if (bookingIndex < 0) {
+          return NextResponse.json(
+            { ok: false, error: 'الحجز المرتبط بإيصال الدفع غير موجود أو لم يعد بانتظار الدفع.' },
+            { status: 404 }
+          );
+        }
+
+        const booking = bookings[bookingIndex];
+        const activatedBooking: BookingRequest = {
+          ...booking,
+          status: 'active_paid',
+          updatedAt: now.toISOString(),
+        };
+        bookings[bookingIndex] = activatedBooking;
+        if (!await writeJsonStore('bookings_requests', bookings)) {
+          return NextResponse.json({ ok: false, error: 'تعذر تفعيل الحصة بعد الدفع.' }, { status: 500 });
+        }
+
+        const updatedRequests = requests.map((item) =>
+          item.id === requestId ? { ...item, status: 'approved', activatedDirectly: true } : item
+        );
+        if (!await writeJsonStore(REQUESTS_KEY, updatedRequests)) {
+          return NextResponse.json({
+            ok: false,
+            error: 'تم تفعيل الحصة، لكن تعذر تحديث حالة الإيصال. حدّث الصفحة للتحقق.',
+          }, { status: 500 });
+        }
+
+        const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+        const teacher = teachers.find((item) => item.uid === activatedBooking.teacherUid);
+        const formattedDate = activatedBooking.scheduledAt
+          ? new Date(activatedBooking.scheduledAt).toLocaleString('ar-EG', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })
+          : 'تم التنسيق مع المعلم';
+        const meetingLine = activatedBooking.meetingUrl
+          ? `\n🔗 رابط الحصة: ${activatedBooking.meetingUrl}`
+          : '';
+        const priceLine = `${activatedBooking.priceSAR} ر.س / ${activatedBooking.priceEGP} ج.م`;
+
+        await Promise.all([
+          sendPlatformAndTelegramNotification({
+            userId: activatedBooking.studentUid,
+            telegramId: activatedBooking.studentTelegramId || requestItem.telegramId,
+            title: 'تم تأكيد دفعك وتفعيل الحصة بنجاح 🎉',
+            body: `تم تفعيل حصتك مع المعلم <b>${activatedBooking.teacherName}</b>.\n📚 المادة: <b>${activatedBooking.subject}</b>\n💰 قيمة الحصة: ${priceLine}\n📅 الموعد: <b>${formattedDate}</b>${meetingLine}\nيمكنك الآن التواصل مع المعلم.`,
+            link: `/teachers/${activatedBooking.teacherUid}`,
+          }),
+          sendPlatformAndTelegramNotification({
+            userId: activatedBooking.teacherUid,
+            telegramId: teacher?.telegramId,
+            title: 'تم تأكيد دفع الطالب وتفعيل الحصة 💳',
+            body: `تم اعتماد دفع الطالب <b>${activatedBooking.studentName}</b> لحصة <b>${activatedBooking.subject}</b>.\n💰 مستحقك: ${activatedBooking.teacherPayoutSAR ?? activatedBooking.priceSAR} ر.س / ${activatedBooking.teacherPayoutEGP ?? activatedBooking.priceEGP} ج.م\n📅 الموعد: <b>${formattedDate}</b>${meetingLine}\nيمكنك الآن التواصل مع الطالب من لوحة المعلم.`,
+            link: '/teacher?tab=bookings',
+          }),
+        ]);
+
+        return NextResponse.json({ ok: true, bookingActivated: true });
+      }
+
       // Auto-resolve UID by telegramId from Firebase Auth email (`tg_<id>@...`) if not selected
       if (!targetUid && telegramId) {
         const creds = getServiceAccountCredentials();
@@ -146,45 +238,6 @@ export async function POST(req: NextRequest) {
         body: `📦 الباقة: <b>${plan.name}</b>\n📅 ساري حتى: <b>${expDateStr}</b>\nيمكنك الآن الاستمتاع بجميع الدروس والمذكرات والاختبارات فوراً.`,
         link: '/inbox',
       });
-
-      // Also activate any pending-payment booking for this student & notify both student and teacher
-      const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
-      const pendingBookingIdx = bookings.findIndex(
-        (b) => b.studentUid === targetUid && b.status === 'approved_awaiting_payment'
-      );
-      if (pendingBookingIdx !== -1) {
-        const b = bookings[pendingBookingIdx];
-        const activatedBooking: BookingRequest = {
-          ...b,
-          status: 'active_paid',
-          updatedAt: now.toISOString(),
-        };
-        bookings[pendingBookingIdx] = activatedBooking;
-        await writeJsonStore('bookings_requests', bookings);
-
-        const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
-        const teacher = teachers.find((t) => t.uid === b.teacherUid);
-        const formattedDate = activatedBooking.scheduledAt
-          ? new Date(activatedBooking.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })
-          : 'تم التنسيق مع المعلم';
-        const meetingLine = activatedBooking.meetingUrl ? `\n🔗 رابط الحصة: ${activatedBooking.meetingUrl}` : '';
-
-        await sendPlatformAndTelegramNotification({
-          userId: b.studentUid,
-          telegramId: b.studentTelegramId || (telegramId ? Number(telegramId) : undefined),
-          title: 'تم تأكيد دفعك وتفعيل الحصة بنجاح 🎉',
-          body: `تم تفعيل حصتك مع المعلم <b>${b.teacherName}</b>.\n📚 المادة: <b>${b.subject}</b>\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}\n💬 يمكنك الآن مراسلة المعلم مباشرة.`,
-          link: `/teachers/${b.teacherUid}`,
-        });
-
-        await sendPlatformAndTelegramNotification({
-          userId: b.teacherUid,
-          telegramId: teacher?.telegramId,
-          title: 'تم تأكيد دفع الطالب وتفعيل الحصة 💳',
-          body: `أتمّ الطالب <b>${b.studentName}</b> الدفع لحصة <b>${b.subject}</b>.\n📅 موعد الحصة: <b>${formattedDate}</b>${meetingLine}\nيمكنك التواصل معه الآن عبر لوحة المعلم.`,
-          link: '/teacher?tab=bookings',
-        });
-      }
 
       return NextResponse.json({
         ok: true,

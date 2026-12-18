@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
 import { sendPlatformAndTelegramNotification } from '@/lib/notify';
 import { ADMIN_EMAIL } from '@/lib/firebaseAdmin';
-import { BookingRequest, TeacherProfileData } from '@/types';
+import { buildSubjectPrices, SUBJECT_PRICES_STORE_KEY, normalizeSubjectName } from '@/lib/subjectPricing';
+import { BookingRequest, SubjectSessionPrice, TeacherProfileData } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,8 +55,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
+    const [teachers, configuredPrices] = await Promise.all([
+      readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []),
+      readJsonStore<SubjectSessionPrice[]>(SUBJECT_PRICES_STORE_KEY, []),
+    ]);
     const teacher = teachers.find((t) => t.uid === teacherUid);
+    if (!teacher) {
+      return NextResponse.json({ ok: false, error: 'المعلم غير موجود أو لم يعد متاحاً.' }, { status: 404 });
+    }
+
+    const subjectPrice = buildSubjectPrices(teachers, configuredPrices).find(
+      (price) => normalizeSubjectName(price.subject) === normalizeSubjectName(subject)
+    );
+    if (!subjectPrice) {
+      return NextResponse.json(
+        { ok: false, error: 'لم يتم تحديد سعر لهذه المادة بعد. يرجى اختيار مادة أخرى أو التواصل مع الإدارة.' },
+        { status: 400 }
+      );
+    }
 
     const newBooking: BookingRequest = {
       id: `bk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -68,16 +85,22 @@ export async function POST(req: NextRequest) {
       subject,
       notes: String(body?.notes || '').trim() || undefined,
       status: 'pending_teacher',
-      priceSAR: Number(body?.priceSAR || teacher?.sessionPriceSAR || 50),
-      priceEGP: Number(body?.priceEGP || teacher?.sessionPriceEGP || 150),
-      teacherPayoutSAR: Number(teacher?.teacherPayoutSAR ?? teacher?.sessionPriceSAR ?? body?.priceSAR ?? 50),
-      teacherPayoutEGP: Number(teacher?.teacherPayoutEGP ?? teacher?.sessionPriceEGP ?? body?.priceEGP ?? 150),
+      priceSAR: subjectPrice.priceSAR,
+      priceEGP: subjectPrice.priceEGP,
+      teacherPayoutSAR: subjectPrice.teacherPayoutSAR,
+      teacherPayoutEGP: subjectPrice.teacherPayoutEGP,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
     const existing = await readJsonStore<BookingRequest[]>(BOOKINGS_KEY, []);
-    await writeJsonStore(BOOKINGS_KEY, [newBooking, ...existing]);
+    const saved = await writeJsonStore(BOOKINGS_KEY, [newBooking, ...existing]);
+    if (!saved) {
+      return NextResponse.json(
+        { ok: false, error: 'تعذر حفظ طلب الحجز. لم يتم إرساله، يرجى المحاولة مرة أخرى.' },
+        { status: 500 }
+      );
+    }
 
     // Notify Teacher in-app + Telegram with exact admin-approved teacher payout
     await sendPlatformAndTelegramNotification({
@@ -86,6 +109,13 @@ export async function POST(req: NextRequest) {
       title: 'طلب حصة جديد من طالب 🎓',
       body: `طلب الطالب <b>${newBooking.studentName}</b> حجز حصة في مادة <b>${newBooking.subject}</b>.\n💰 <b>أجرك المعتمد عن هذه الحصة:</b> ${newBooking.teacherPayoutSAR} ر.س / ${newBooking.teacherPayoutEGP} ج.م\nافتح لوحة المعلم للموافقة وتحديد الموعد إذا ناسبك الأجر.`,
       link: '/teacher?tab=bookings',
+    });
+    await sendPlatformAndTelegramNotification({
+      userId: studentUid,
+      telegramId: newBooking.studentTelegramId,
+      title: 'تم إرسال طلب الحصة إلى المعلم 📚',
+      body: `أرسلنا طلبك لحجز حصة في مادة <b>${newBooking.subject}</b> مع المعلم <b>${newBooking.teacherName}</b>.\n💰 سعر الحصة: ${newBooking.priceSAR} ر.س / ${newBooking.priceEGP} ج.م\nسنرسل لك إشعاراً عند موافقة المعلم أو تحديث حالة الطلب.`,
+      link: `/teachers/${teacherUid}`,
     });
 
     return NextResponse.json({ ok: true, booking: newBooking });
@@ -135,7 +165,9 @@ export async function PATCH(req: NextRequest) {
         updatedAt: new Date().toISOString(),
       };
       bookings[idx] = updated;
-      await writeJsonStore(BOOKINGS_KEY, bookings);
+      if (!await writeJsonStore(BOOKINGS_KEY, bookings)) {
+        return NextResponse.json({ ok: false, error: 'تعذر حفظ تحديث الحجز.' }, { status: 500 });
+      }
 
       const formattedDate = new Date(scheduledAt).toLocaleString('ar-EG', {
         dateStyle: 'medium',
@@ -161,7 +193,9 @@ export async function PATCH(req: NextRequest) {
         updatedAt: new Date().toISOString(),
       };
       bookings[idx] = updated;
-      await writeJsonStore(BOOKINGS_KEY, bookings);
+      if (!await writeJsonStore(BOOKINGS_KEY, bookings)) {
+        return NextResponse.json({ ok: false, error: 'تعذر حفظ تحديث الحجز.' }, { status: 500 });
+      }
 
       await sendPlatformAndTelegramNotification({
         userId: current.studentUid,
@@ -186,7 +220,9 @@ export async function PATCH(req: NextRequest) {
         updatedAt: new Date().toISOString(),
       };
       bookings[idx] = updated;
-      await writeJsonStore(BOOKINGS_KEY, bookings);
+      if (!await writeJsonStore(BOOKINGS_KEY, bookings)) {
+        return NextResponse.json({ ok: false, error: 'تعذر حفظ تحديث الحجز.' }, { status: 500 });
+      }
 
       const formattedDate = updated.scheduledAt
         ? new Date(updated.scheduledAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })

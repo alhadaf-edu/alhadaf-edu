@@ -26,6 +26,7 @@ import {
   User,
   MessageSquare,
   Send,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function TeacherDashboardPage() {
@@ -53,10 +54,6 @@ export default function TeacherDashboardPage() {
   const [bio, setBio] = useState('');
   const [subjectsText, setSubjectsText] = useState('');
   const [experienceYears, setExperienceYears] = useState(3);
-  const [sessionPriceSAR, setSessionPriceSAR] = useState(60);
-  const [sessionPriceEGP, setSessionPriceEGP] = useState(180);
-  const [teacherPayoutSAR, setTeacherPayoutSAR] = useState(40);
-  const [teacherPayoutEGP, setTeacherPayoutEGP] = useState(120);
   const [demoVideos, setDemoVideos] = useState<TeacherDemoVideo[]>([]);
   const [demoTitle, setDemoTitle] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
@@ -81,6 +78,7 @@ export default function TeacherDashboardPage() {
 
   // Bookings & Direct Chat State
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
+  const [refreshingBookings, setRefreshingBookings] = useState(false);
   const [scheduleDateMap, setScheduleDateMap] = useState<Record<string, string>>({});
   const [meetingUrlMap, setMeetingUrlMap] = useState<Record<string, string>>({});
   const [teacherNoteMap, setTeacherNoteMap] = useState<Record<string, string>>({});
@@ -109,10 +107,6 @@ export default function TeacherDashboardPage() {
         setBio(tData.teacher.bio || '');
         setSubjectsText((tData.teacher.subjects || []).join('، '));
         setExperienceYears(tData.teacher.experienceYears || 3);
-        setSessionPriceSAR(tData.teacher.sessionPriceSAR || 60);
-        setSessionPriceEGP(tData.teacher.sessionPriceEGP || 180);
-        setTeacherPayoutSAR(tData.teacher.teacherPayoutSAR ?? tData.teacher.sessionPriceSAR ?? 40);
-        setTeacherPayoutEGP(tData.teacher.teacherPayoutEGP ?? tData.teacher.sessionPriceEGP ?? 120);
         setDemoVideos(tData.teacher.demoVideos || []);
         setTeacherPhoto(tData.teacher.photoURL || profile?.photoURL || '');
         setTeacherStages(Array.isArray(tData.teacher.stages) ? tData.teacher.stages : []);
@@ -136,11 +130,36 @@ export default function TeacherDashboardPage() {
     } catch {}
   }, [profile?.uid]);
 
+  const refreshBookings = useCallback(async () => {
+    if (!profile?.uid) return;
+    setRefreshingBookings(true);
+    try {
+      const res = await fetch(`/api/bookings?teacherUid=${encodeURIComponent(profile.uid)}`, {
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !Array.isArray(data.bookings)) {
+        throw new Error(data?.error || 'تعذر تحديث طلبات الحجز.');
+      }
+      setBookings(data.bookings);
+    } catch (error) {
+      console.error('Teacher booking refresh failed:', error);
+    } finally {
+      setRefreshingBookings(false);
+    }
+  }, [profile?.uid]);
+
   useEffect(() => {
     if (profile?.uid && (isTeacher || isAdmin)) {
       loadTeacherData();
     }
   }, [profile?.uid, isTeacher, isAdmin, loadTeacherData]);
+
+  useEffect(() => {
+    if (!profile?.uid || activeTab !== 'bookings') return;
+    const intervalId = window.setInterval(refreshBookings, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [activeTab, profile?.uid, refreshBookings]);
 
   // Add Lesson Modal
   const [lessonModalOpen, setLessonModalOpen] = useState(false);
@@ -765,6 +784,18 @@ export default function TeacherDashboardPage() {
         {/* Tab 3: Booking Requests & Direct Student Messages */}
         {activeTab === 'bookings' && (
           <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-black text-slate-900 dark:text-white">طلبات الحصص</h2>
+              <button
+                type="button"
+                onClick={refreshBookings}
+                disabled={refreshingBookings}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshingBookings ? 'animate-spin' : ''}`} />
+                <span>تحديث الطلبات</span>
+              </button>
+            </div>
             {bookings.length === 0 ? (
               <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center text-xs text-slate-400">
                 لا توجد طلبات حجز حصص من الطلاب حتى الآن. أكمل ملفك الشخصي ليظهر للطلاب في صفحة المعلمين!
@@ -1053,7 +1084,7 @@ export default function TeacherDashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="max-w-xs">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   سنوات الخبرة:
@@ -1065,22 +1096,6 @@ export default function TeacherDashboardPage() {
                   onChange={(e) => setExperienceYears(Number(e.target.value))}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-900 dark:text-white"
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  سعر الحصة للطالب (تحدده الإدارة):
-                </label>
-                <div className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 p-2.5 text-xs font-bold text-slate-600 dark:text-slate-300">
-                  {sessionPriceSAR} ر.س / {sessionPriceEGP} ج.م
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  أجرك المعتمد عن الحصة (تحدده الإدارة):
-                </label>
-                <div className="w-full rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-950/30 p-2.5 text-xs font-black text-emerald-700 dark:text-emerald-300">
-                  {teacherPayoutSAR} ر.س / {teacherPayoutEGP} ج.م
-                </div>
               </div>
             </div>
 
@@ -1318,8 +1333,6 @@ export default function TeacherDashboardPage() {
                       bio,
                       subjects,
                       experienceYears,
-                      sessionPriceSAR,
-                      sessionPriceEGP,
                       demoVideos,
                       telegramId: profile.telegramId,
                       payoutMethod,

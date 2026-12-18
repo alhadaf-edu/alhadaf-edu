@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPlanById } from '@/lib/subscriptions';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
-import { SubscriptionPlanId } from '@/types';
+import { BookingRequest, SubscriptionPlanId } from '@/types';
 
 const BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'AlhadaafEduBot').replace(/^@/, '');
 const REQUESTS_KEY = 'subscription_requests';
+const BOOKINGS_KEY = 'bookings_requests';
 
 type PaymentMethodKey = 'stcpay' | 'bank_sa' | 'vodafone_cash' | 'wepay' | 'instapay';
 
@@ -55,13 +56,94 @@ export async function POST(req: NextRequest) {
     const userName = String(body?.userName || 'طالب').trim();
     const phoneNumber = String(body?.phoneNumber || '').trim();
     const planId = (body?.planId || 'term') as SubscriptionPlanId;
-    const methodKey = (body?.paymentMethod || 'stcpay') as PaymentMethodKey;
+    const methodKey = String(body?.paymentMethod || 'stcpay') as PaymentMethodKey;
 
     if (!uid) {
       return NextResponse.json(
         { ok: false, error: 'يرجى تسجيل الدخول أولاً.' },
         { status: 400 }
       );
+    }
+
+    const bookingId = String(body?.bookingId || '').trim();
+    if (bookingId) {
+      const validMethods: PaymentMethodKey[] = [
+        'stcpay',
+        'bank_sa',
+        'vodafone_cash',
+        'wepay',
+        'instapay',
+      ];
+      if (!validMethods.includes(methodKey)) {
+        return NextResponse.json({ ok: false, error: 'وسيلة الدفع المحددة غير صالحة.' }, { status: 400 });
+      }
+
+      const [bookings, requests] = await Promise.all([
+        readJsonStore<BookingRequest[]>(BOOKINGS_KEY, []),
+        readJsonStore<any[]>(REQUESTS_KEY, []),
+      ]);
+      const booking = bookings.find((item) => item.id === bookingId && item.studentUid === uid);
+      if (!booking || booking.status !== 'approved_awaiting_payment') {
+        return NextResponse.json(
+          { ok: false, error: 'لا يوجد حجز موافق عليه بانتظار الدفع لهذا الحساب.' },
+          { status: 404 }
+        );
+      }
+
+      const existingRequest = requests.find(
+        (item) =>
+          item.requestType === 'booking_payment' &&
+          item.bookingId === bookingId &&
+          item.status === 'awaiting_receipt'
+      );
+      const requestUnderReview = requests.find(
+        (item) =>
+          item.requestType === 'booking_payment' &&
+          item.bookingId === bookingId &&
+          item.status === 'pending_review'
+      );
+      if (requestUnderReview) {
+        return NextResponse.json(
+          { ok: false, error: 'تم استلام الإيصال وهو قيد مراجعة الإدارة حالياً.' },
+          { status: 409 }
+        );
+      }
+      const requestId = existingRequest?.id ||
+        `BKP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+      const paymentDetails = getProtectedPaymentDetails(methodKey);
+
+      if (!existingRequest) {
+        const paymentRequest = {
+          id: requestId,
+          uid,
+          bookingId,
+          requestType: 'booking_payment',
+          userName: booking.studentName,
+          planName: `حصة خاصة — ${booking.subject}`,
+          paymentMethod: paymentDetails.methodLabel,
+          amountSAR: booking.priceSAR,
+          amountEGP: booking.priceEGP,
+          status: 'awaiting_receipt',
+          createdAt: new Date().toISOString(),
+        };
+        const saved = await writeJsonStore(REQUESTS_KEY, [paymentRequest, ...requests]);
+        if (!saved) {
+          return NextResponse.json(
+            { ok: false, error: 'تعذر بدء طلب الدفع. حاول مرة أخرى.' },
+            { status: 500 }
+          );
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        requestId,
+        planName: `حصة خاصة — ${booking.subject}`,
+        priceSAR: booking.priceSAR,
+        priceEGP: booking.priceEGP,
+        paymentDetails,
+        botUrl: `https://t.me/${BOT_USERNAME}?start=booking_${requestId}`,
+      });
     }
 
     const plan = getPlanById(planId);

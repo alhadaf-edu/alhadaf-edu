@@ -230,7 +230,7 @@ export async function POST(req: NextRequest) {
       const receiptId = `receipt_${from.id}_${Date.now()}`;
       const userName = `${from.first_name || ''} ${from.last_name || ''}`.trim() || 'طالب';
 
-      const saveReceiptToCloudinary = async () => {
+      const saveReceiptToCloudinary = async (): Promise<boolean> => {
         try {
           let receiptUrl = '';
           if (fileId) {
@@ -252,6 +252,27 @@ export async function POST(req: NextRequest) {
           }
 
           const existing = await readJsonStore<any[]>('subscription_requests', []);
+          const pendingBookingPaymentIndex = existing.findIndex(
+            (request) =>
+              request.requestType === 'booking_payment' &&
+              String(request.chatId) === String(chatId) &&
+              request.status === 'awaiting_receipt'
+          );
+          if (pendingBookingPaymentIndex >= 0) {
+            existing[pendingBookingPaymentIndex] = {
+              ...existing[pendingBookingPaymentIndex],
+              telegramId: from.id,
+              telegramUsername: from.username || '',
+              fileId,
+              fileType,
+              receiptUrl: receiptUrl || undefined,
+              caption: message.caption || '',
+              status: 'pending_review',
+              receiptReceivedAt: new Date().toISOString(),
+            };
+            return await writeJsonStore('subscription_requests', existing);
+          }
+
           const newReq = {
             id: receiptId,
             telegramId: from.id,
@@ -265,25 +286,67 @@ export async function POST(req: NextRequest) {
             status: 'pending_review',
             createdAt: new Date().toISOString(),
           };
-          await writeJsonStore('subscription_requests', [newReq, ...existing]);
+          return await writeJsonStore('subscription_requests', [newReq, ...existing]);
         } catch (e) {
           console.error('Receipt Cloudinary save failed:', e);
+          return false;
         }
       };
 
-      await Promise.all([
-        sendTelegramMessage(
-          botToken,
-          chatId,
-          '✅ <b>تم استلام إيصال الدفع بنجاح!</b>\n\n⏳ <b>جارٍ الآن مراجعة الدفع من قِبل المشرفين وتفعيل حسابك.</b>\n📩 سيصلك إشعار هنا على تيليجرام وداخل بريد المنصة فور التفعيل بالتفاصيل الكاملة ومواعيد الحصة.'
-        ),
-        saveReceiptToCloudinary(),
-      ]);
+      const receiptSaved = await saveReceiptToCloudinary();
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        receiptSaved
+          ? '✅ <b>تم استلام إيصال الدفع بنجاح!</b>\n\n⏳ <b>جارٍ الآن مراجعة الدفع من قِبل المشرفين وتفعيل حسابك.</b>\n📩 سيصلك إشعار هنا على تيليجرام وداخل بريد المنصة فور التفعيل بالتفاصيل الكاملة ومواعيد الحصة.'
+          : '⚠️ تعذر تسجيل الإيصال حالياً. لم يصل الإيصال إلى الإدارة، يرجى المحاولة مرة أخرى بعد قليل.'
+      );
 
       return NextResponse.json({ ok: true });
     }
 
-    // 4. Handle /plans or "باقات الاشتراك"
+    // 4. Associate the next receipt with the approved lesson booking payment.
+    const bookingPaymentMatch = text.match(/^\/start\s+booking_([A-Za-z0-9_-]+)$/);
+    if (bookingPaymentMatch) {
+      const requestId = bookingPaymentMatch[1];
+      const requests = await readJsonStore<any[]>('subscription_requests', []);
+      const paymentRequestIndex = requests.findIndex(
+        (request) =>
+          request.id === requestId &&
+          request.requestType === 'booking_payment' &&
+          request.status === 'awaiting_receipt'
+      );
+      if (paymentRequestIndex < 0) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          '⚠️ لم أجد طلب دفع حصة صالحاً لهذا الرابط. ارجع إلى صفحة الحجز وابدأ الدفع من جديد.'
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const paymentRequest = {
+        ...requests[paymentRequestIndex],
+        chatId,
+        telegramId: from.id,
+        telegramUsername: from.username || '',
+      };
+      requests[paymentRequestIndex] = paymentRequest;
+      const saved = await writeJsonStore('subscription_requests', requests);
+      if (!saved) {
+        await sendTelegramMessage(botToken, chatId, '⚠️ تعذر ربط طلب الدفع. حاول مرة أخرى من صفحة الحجز.');
+        return NextResponse.json({ ok: true });
+      }
+
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `💳 <b>دفع الحصة الخاصة — ${escapeHtml(paymentRequest.planName)}</b>\n\nالمبلغ: <b>${paymentRequest.amountSAR} ر.س / ${paymentRequest.amountEGP} ج.م</b>\nوسيلة الدفع: <b>${escapeHtml(paymentRequest.paymentMethod || 'حسب الوسيلة المختارة')}</b>\n\nحوّل المبلغ ثم أرسل صورة الإيصال أو ملفه هنا.`
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // 5. Handle /plans or "باقات الاشتراك"
     if (text === '/plans' || text.includes('الباقات') || text.startsWith('/start sub_')) {
       await sendTelegramMessage(botToken, chatId, buildPlansMessage(), {
         inline_keyboard: [
@@ -293,7 +356,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    // 5. Handle /help
+    // 6. Handle /help
     if (text === '/help' || text.includes('مساعدة')) {
       await sendTelegramMessage(
         botToken,

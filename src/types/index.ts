@@ -327,6 +327,15 @@ export interface TeacherProfileData {
   updatedAt: string;
 }
 
+export interface SubjectSessionPrice {
+  subject: string;
+  priceSAR: number;
+  priceEGP: number;
+  teacherPayoutSAR: number;
+  teacherPayoutEGP: number;
+  updatedAt?: string;
+}
+
 export interface TeacherPayout {
   id: string;
   teacherUid: string;

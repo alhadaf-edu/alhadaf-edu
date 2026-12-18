@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
-import { BookingRequest, DirectMessage, TeacherPost, TeacherProfileData } from '@/types';
+import { BookingRequest, DirectMessage, SubjectSessionPrice, TeacherPost, TeacherProfileData } from '@/types';
 import {
   Award,
   BookOpenCheck,
@@ -26,6 +26,7 @@ import {
 export default function TeacherProfilePage({ params }: { params: { id: string } }) {
   const { user, profile, isAdmin, hasActiveSub } = useAuth();
   const [teacher, setTeacher] = useState<TeacherProfileData | null>(null);
+  const [subjectPrices, setSubjectPrices] = useState<SubjectSessionPrice[]>([]);
   const [posts, setPosts] = useState<TeacherPost[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -34,6 +35,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   const [notes, setNotes] = useState('');
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingFeedback, setBookingFeedback] = useState('');
+  const [bookingError, setBookingError] = useState(false);
 
   // Existing booking for this student with this teacher
   const [myBooking, setMyBooking] = useState<BookingRequest | null>(null);
@@ -43,6 +45,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   const [payLoading, setPayLoading] = useState(false);
   const [payDetails, setPayDetails] = useState<any>(null);
   const [copiedAcc, setCopiedAcc] = useState(false);
+  const [paymentFeedback, setPaymentFeedback] = useState('');
 
   // Direct chat when active_paid
   const [messages, setMessages] = useState<DirectMessage[]>([]);
@@ -51,11 +54,15 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
 
   const loadTeacherAndBooking = useCallback(async () => {
     try {
-      const [tRes, pRes] = await Promise.all([
+      const [tRes, pRes, priceRes] = await Promise.all([
         fetch(`/api/teachers?uid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
         fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
+        fetch('/api/subject-pricing', { cache: 'no-store' }),
       ]);
-      const [tData, pData] = await Promise.all([tRes.json(), pRes.json()]);
+      const [tData, pData, priceData] = await Promise.all([tRes.json(), pRes.json(), priceRes.json()]);
+      if (priceData?.ok && Array.isArray(priceData.prices)) {
+        setSubjectPrices(priceData.prices);
+      }
       if (tData?.ok && tData?.teacher) {
         setTeacher(tData.teacher);
         if (tData.teacher.subjects?.length > 0) {
@@ -85,6 +92,35 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     loadTeacherAndBooking();
   }, [loadTeacherAndBooking]);
 
+  useEffect(() => {
+    if (
+      !profile?.uid ||
+      !myBooking ||
+      myBooking.status === 'active_paid' ||
+      myBooking.status === 'rejected'
+    ) {
+      return;
+    }
+
+    const refreshBooking = async () => {
+      try {
+        const res = await fetch(`/api/bookings?studentUid=${encodeURIComponent(profile.uid)}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json();
+        if (res.ok && data?.ok && Array.isArray(data.bookings)) {
+          const current = data.bookings.find((booking: BookingRequest) => booking.id === myBooking.id);
+          if (current) setMyBooking(current);
+        }
+      } catch (error) {
+        console.warn('Booking status refresh failed:', error);
+      }
+    };
+
+    const intervalId = window.setInterval(refreshBooking, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [profile?.uid, myBooking?.id, myBooking?.status]);
+
   const studentSubjects = profile?.country
     ? getSubjectsForCountry(profile.country, profile.stage, profile.gradeNumber).map((s) => s.name)
     : [];
@@ -93,6 +129,9 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   );
   const finalSubjectOptions =
     bookingSubjectOptions.length > 0 ? bookingSubjectOptions : ['شرح المنهج الكامل'];
+  const selectedSubjectPrice = subjectPrices.find(
+    (price) => price.subject.trim().replace(/\s+/g, ' ') === selectedSubject.trim().replace(/\s+/g, ' ')
+  );
 
   useEffect(() => {
     if (finalSubjectOptions.length > 0 && (!selectedSubject || !finalSubjectOptions.includes(selectedSubject))) {
@@ -115,6 +154,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     if (!profile || !teacher) return;
     setBookingSubmitting(true);
     setBookingFeedback('');
+    setBookingError(false);
     try {
       const res = await fetch('/api/bookings', {
         method: 'POST',
@@ -128,15 +168,19 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
           teacherName: teacher.displayName,
           subject: selectedSubject || teacher.subjects?.[0] || 'مادة دراسية',
           notes,
-          priceSAR: teacher.sessionPriceSAR,
-          priceEGP: teacher.sessionPriceEGP,
         }),
       });
       const data = await res.json();
-      if (data?.ok && data?.booking) {
+      if (res.ok && data?.ok && data?.booking) {
         setMyBooking(data.booking);
-        setBookingFeedback('✅ تم إرسال طلب الحجز للمعلم بنجاح! ستصلك رسالة على المنصة وتيليجرام فور موافقة المعلم وتحديد الموعد.');
+        setBookingFeedback('تم إرسال طلب الحجز للمعلم، وسيصلك إشعار عند تحديث حالته.');
+      } else {
+        setBookingError(true);
+        setBookingFeedback(data?.error || 'تعذر إرسال طلب الحجز. حاول مرة أخرى.');
       }
+    } catch {
+      setBookingError(true);
+      setBookingFeedback('تعذر الاتصال بالخادم لإرسال طلب الحجز.');
     } finally {
       setBookingSubmitting(false);
     }
@@ -151,6 +195,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           uid: profile.uid,
+          bookingId: myBooking.id,
           userName: `${profile.displayName} (حجز حصة مع أ/ ${myBooking.teacherName})`,
           phoneNumber: profile.phoneNumber || '',
           planId: 'monthly',
@@ -158,7 +203,14 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
         }),
       });
       const data = await res.json();
-      if (data?.ok) setPayDetails(data);
+      if (!res.ok || !data?.ok) {
+        setPaymentFeedback(data?.error || 'تعذر تحميل بيانات الدفع.');
+        return;
+      }
+      setPayDetails(data);
+      setPaymentFeedback('');
+    } catch {
+      setPaymentFeedback('تعذر الاتصال بالخادم لبدء الدفع.');
     } finally {
       setPayLoading(false);
     }
@@ -507,9 +559,11 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                   <Calendar className="h-5 w-5 text-[#F57005]" />
                   <span>حجز حصة خاصة</span>
                 </h2>
-                <span className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-3 py-1 text-xs font-black">
-                  {teacher.sessionPriceSAR} ر.س / {teacher.sessionPriceEGP} ج.م
-                </span>
+                {selectedSubjectPrice && (
+                  <span className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-3 py-1 text-xs font-black">
+                    {selectedSubjectPrice.priceSAR} ر.س / {selectedSubjectPrice.priceEGP} ج.م
+                  </span>
+                )}
               </div>
 
               {!user ? (
@@ -578,6 +632,10 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                         <CreditCard className="h-4 w-4" />
                         <span>أتمم دفع الحصة ({myBooking.priceSAR} ر.س / {myBooking.priceEGP} ج.م)</span>
                       </p>
+
+                      {paymentFeedback && (
+                        <p role="alert" className="text-xs font-bold text-rose-600">{paymentFeedback}</p>
+                      )}
 
                       {!payDetails ? (
                         <div className="space-y-2.5">
@@ -657,6 +715,16 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                     </select>
                   </div>
 
+                  {selectedSubjectPrice ? (
+                    <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 text-xs font-black text-emerald-700 dark:text-emerald-300">
+                      سعر حصة {selectedSubject}: {selectedSubjectPrice.priceSAR} ر.س / {selectedSubjectPrice.priceEGP} ج.م
+                    </p>
+                  ) : (
+                    <p className="rounded-xl bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+                      لم يُحدد سعر لهذه المادة بعد. يرجى التواصل مع الإدارة.
+                    </p>
+                  )}
+
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       ملاحظات أو أوقات مقترحة للحصة:
@@ -671,7 +739,11 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                   </div>
 
                   {bookingFeedback && (
-                    <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                    <div className={`rounded-xl p-3 text-xs font-bold flex items-center gap-2 ${
+                      bookingError
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    }`}>
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
                       <span>{bookingFeedback}</span>
                     </div>
@@ -679,7 +751,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
 
                   <button
                     type="submit"
-                    disabled={bookingSubmitting}
+                    disabled={bookingSubmitting || !selectedSubjectPrice}
                     className="w-full rounded-xl bg-gradient-to-r from-[#4F5DE4] to-indigo-700 hover:from-[#3d49cb] hover:to-indigo-800 text-white py-3 text-xs font-black shadow-md transition-all cursor-pointer"
                   >
                     {bookingSubmitting ? 'جاري إرسال الطلب...' : 'إرسال طلب حجز الحصة'}

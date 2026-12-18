@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import { STAGES, SUBJECTS, ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
-import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId } from '@/types';
+import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId, SubjectSessionPrice } from '@/types';
 import { SUBSCRIPTION_PLANS, SubscriptionPlan, generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
@@ -64,7 +64,7 @@ export default function AdminDashboardPage() {
     setSyncMode 
   } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'subscriptions' | 'users'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'subscriptions' | 'subject_pricing' | 'users'>('overview');
   
   // Country isolation filter in Admin Dashboard ('all' or specific CountryCode)
   const [adminCountry, setAdminCountry] = useState<CountryCode | 'all'>('all');
@@ -117,7 +117,10 @@ export default function AdminDashboardPage() {
   const [modalPayoutNote, setModalPayoutNote] = useState('');
   const [sendingPayout, setSendingPayout] = useState(false);
   const [copiedPayoutAcc, setCopiedPayoutAcc] = useState(false);
-  const [teacherPriceEdits, setTeacherPriceEdits] = useState<Record<string, { sSAR: string; sEGP: string; tSAR: string; tEGP: string }>>({});
+  const [subjectPrices, setSubjectPrices] = useState<SubjectSessionPrice[]>([]);
+  const [subjectPricesLoading, setSubjectPricesLoading] = useState(false);
+  const [subjectPricesSaving, setSubjectPricesSaving] = useState(false);
+  const [subjectPricesMessage, setSubjectPricesMessage] = useState('');
 
   const fetchTeacherPayouts = useCallback(async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -188,6 +191,54 @@ export default function AdminDashboardPage() {
     } catch {}
   }, []);
 
+  const fetchSubjectPrices = useCallback(async () => {
+    const callerEmail = user?.email || profile?.email || '';
+    if (!callerEmail) return;
+    setSubjectPricesLoading(true);
+    try {
+      const res = await fetch(
+        `/api/admin/subject-pricing?adminEmail=${encodeURIComponent(callerEmail)}`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !Array.isArray(data.prices)) {
+        setSubjectPricesMessage(data?.error || 'تعذر تحميل أسعار المواد.');
+        return;
+      }
+      setSubjectPrices(data.prices);
+      setSubjectPricesMessage('');
+    } catch {
+      setSubjectPricesMessage('تعذر الاتصال بالخادم لتحميل أسعار المواد.');
+    } finally {
+      setSubjectPricesLoading(false);
+    }
+  }, [user?.email, profile?.email]);
+
+  const saveSubjectPrices = async () => {
+    const adminEmail = user?.email || profile?.email || '';
+    if (!adminEmail) return;
+    setSubjectPricesSaving(true);
+    setSubjectPricesMessage('');
+    try {
+      const res = await fetch('/api/admin/subject-pricing', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminEmail, prices: subjectPrices }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setSubjectPricesMessage(data?.error || 'تعذر حفظ أسعار المواد.');
+        return;
+      }
+      setSubjectPrices(data.prices);
+      setSubjectPricesMessage('تم حفظ أسعار المواد ومستحقات المعلمين بنجاح.');
+    } catch {
+      setSubjectPricesMessage('تعذر الاتصال بالخادم أثناء حفظ الأسعار.');
+    } finally {
+      setSubjectPricesSaving(false);
+    }
+  };
+
   const handleRequestAction = async (reqItem: any, action: 'approve' | 'activate_direct' | 'reject') => {
     const callerEmail = user?.email || profile?.email || '';
     if (!callerEmail) return;
@@ -213,7 +264,10 @@ export default function AdminDashboardPage() {
         setTimeout(() => setRequestActionNotice(''), 6000);
         return;
       }
-      if (action === 'activate_direct') {
+      if (data.bookingActivated) {
+        setRequestActionNotice('✅ تم اعتماد دفع الحصة وتفعيلها وإشعار الطالب والمعلم.');
+        fetchAdminBookings();
+      } else if (action === 'activate_direct') {
         setRequestActionNotice(
           `✅ تم تفعيل اشتراك الطالب مباشرة بدون كود!${data.sentToTelegram ? ' (تم إشعار الطالب عبر البوت)' : ''}`
         );
@@ -268,6 +322,9 @@ export default function AdminDashboardPage() {
   }, [user?.email, profile?.email]);
 
   useEffect(() => {
+    if (activeTab === 'subject_pricing' && isAdmin) {
+      fetchSubjectPrices();
+    }
     if (activeTab === 'subscriptions' && isAdmin) {
       fetchActivationCodes();
       fetchSubscriptionRequests();
@@ -275,7 +332,7 @@ export default function AdminDashboardPage() {
       fetchAdminBookings();
       fetchTeacherPayouts();
     }
-  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings, fetchTeacherPayouts]);
+  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings, fetchTeacherPayouts, fetchSubjectPrices]);
 
   const handleGenerateCode = async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -931,6 +988,7 @@ export default function AdminDashboardPage() {
             { id: 'live_classes', label: 'الحصص المباشرة والصفوف', icon: Radio, adminOnly: false },
             { id: 'quizzes', label: `الاختبارات (${filteredQuizzes.length})`, icon: HelpCircle, adminOnly: false },
             { id: 'youtube', label: 'YouTube', icon: RefreshCw, adminOnly: true },
+            { id: 'subject_pricing', label: 'تسعير المواد', icon: BookOpen, adminOnly: true },
             { id: 'subscriptions', label: 'الاشتراكات والأكواد', icon: KeyRound, adminOnly: true },
             { id: 'users', label: `المستخدمون والمشرفون (${allUsers.length})`, icon: Users, adminOnly: true },
           ].filter(t => !t.adminOnly || isAdmin).map((tab) => (
@@ -1213,6 +1271,122 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
+        {activeTab === 'subject_pricing' && isAdmin && (
+          <div className="space-y-5">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                    تسعير الحصص حسب المادة
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    حدد السعر الذي يظهر للطالب ومستحق المعلم لكل مادة. تُحفظ الأسعار في طلب الحجز ولا تتغير إذا عُدّلت لاحقًا.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={saveSubjectPrices}
+                  disabled={subjectPricesSaving || subjectPricesLoading || subjectPrices.length === 0}
+                  className="rounded-xl bg-primary-600 px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {subjectPricesSaving ? 'جارٍ حفظ الأسعار...' : 'حفظ أسعار المواد'}
+                </button>
+              </div>
+
+              {subjectPricesMessage && (
+                <p className="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  {subjectPricesMessage}
+                </p>
+              )}
+
+              {subjectPricesLoading ? (
+                <p className="py-12 text-center text-sm text-slate-500">جارٍ تحميل المواد والأسعار...</p>
+              ) : (
+                <div className="mt-5 overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-right text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3 font-bold">المادة</th>
+                        <th className="px-4 py-3 font-bold">السعر للطالب (ر.س / ج.م)</th>
+                        <th className="px-4 py-3 font-bold">مستحق المعلم (ر.س / ج.م)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {subjectPrices.map((price, index) => (
+                        <tr key={price.subject}>
+                          <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
+                            {price.subject}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <label className="sr-only" htmlFor={`student-sar-${index}`}>سعر الطالب بالريال</label>
+                              <input
+                                id={`student-sar-${index}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={price.priceSAR}
+                                onChange={(e) => setSubjectPrices((current) => current.map((item, i) =>
+                                  i === index ? { ...item, priceSAR: Number(e.target.value) } : item
+                                ))}
+                                className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5"
+                              />
+                              <span>ر.س</span>
+                              <label className="sr-only" htmlFor={`student-egp-${index}`}>سعر الطالب بالجنيه</label>
+                              <input
+                                id={`student-egp-${index}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={price.priceEGP}
+                                onChange={(e) => setSubjectPrices((current) => current.map((item, i) =>
+                                  i === index ? { ...item, priceEGP: Number(e.target.value) } : item
+                                ))}
+                                className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5"
+                              />
+                              <span>ج.م</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <label className="sr-only" htmlFor={`teacher-sar-${index}`}>مستحق المعلم بالريال</label>
+                              <input
+                                id={`teacher-sar-${index}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={price.teacherPayoutSAR}
+                                onChange={(e) => setSubjectPrices((current) => current.map((item, i) =>
+                                  i === index ? { ...item, teacherPayoutSAR: Number(e.target.value) } : item
+                                ))}
+                                className="w-24 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-slate-800 px-2 py-1.5"
+                              />
+                              <span>ر.س</span>
+                              <label className="sr-only" htmlFor={`teacher-egp-${index}`}>مستحق المعلم بالجنيه</label>
+                              <input
+                                id={`teacher-egp-${index}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={price.teacherPayoutEGP}
+                                onChange={(e) => setSubjectPrices((current) => current.map((item, i) =>
+                                  i === index ? { ...item, teacherPayoutEGP: Number(e.target.value) } : item
+                                ))}
+                                className="w-24 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-slate-800 px-2 py-1.5"
+                              />
+                              <span>ج.م</span>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ─── TAB 5.5: SUBSCRIPTIONS & ACTIVATION CODES ─── */}
         {activeTab === 'subscriptions' && isAdmin && (
           <div className="space-y-6">
@@ -1316,87 +1490,15 @@ export default function AdminDashboardPage() {
                     <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
                       <tr>
                         <th className="px-4 py-3 font-bold">المعلم</th>
-                        <th className="px-4 py-3 font-bold">تسعير الإدارة (للطالب / أجر المعلم)</th>
                         <th className="px-4 py-3 font-bold">الحصص / المكتسب</th>
                         <th className="px-4 py-3 font-bold">المتبقي للصرف</th>
                         <th className="px-4 py-3 font-bold">إجراء الصرف</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {teacherSummaries.map((t) => {
-                        const editVals = teacherPriceEdits[t.uid] || {
-                          sSAR: String(t.sessionPriceSAR ?? 50),
-                          sEGP: String(t.sessionPriceEGP ?? 150),
-                          tSAR: String(t.teacherPayoutSAR ?? t.sessionPriceSAR ?? 40),
-                          tEGP: String(t.teacherPayoutEGP ?? t.sessionPriceEGP ?? 120),
-                        };
-                        return (
+                      {teacherSummaries.map((t) => (
                         <tr key={t.uid}>
                           <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">أ/ {t.displayName}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-col gap-1.5 text-[11px]">
-                              <div className="flex items-center gap-1">
-                                <span className="text-slate-500 w-16">للطالب:</span>
-                                <input
-                                  type="number"
-                                  value={editVals.sSAR}
-                                  onChange={(e) => setTeacherPriceEdits((prev) => ({ ...prev, [t.uid]: { ...editVals, sSAR: e.target.value } }))}
-                                  className="w-14 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5"
-                                />
-                                <span>ر.س /</span>
-                                <input
-                                  type="number"
-                                  value={editVals.sEGP}
-                                  onChange={(e) => setTeacherPriceEdits((prev) => ({ ...prev, [t.uid]: { ...editVals, sEGP: e.target.value } }))}
-                                  className="w-14 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5"
-                                />
-                                <span>ج.م</span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <span className="text-emerald-600 font-bold w-16">للمعلم:</span>
-                                <input
-                                  type="number"
-                                  value={editVals.tSAR}
-                                  onChange={(e) => setTeacherPriceEdits((prev) => ({ ...prev, [t.uid]: { ...editVals, tSAR: e.target.value } }))}
-                                  className="w-14 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-slate-800 px-1.5 py-0.5 font-bold"
-                                />
-                                <span>ر.س /</span>
-                                <input
-                                  type="number"
-                                  value={editVals.tEGP}
-                                  onChange={(e) => setTeacherPriceEdits((prev) => ({ ...prev, [t.uid]: { ...editVals, tEGP: e.target.value } }))}
-                                  className="w-14 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-slate-800 px-1.5 py-0.5 font-bold"
-                                />
-                                <span>ج.م</span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const callerEmail = user?.email || profile?.email || '';
-                                  const res = await fetch('/api/teachers', {
-                                    method: 'PATCH',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                      adminEmail: callerEmail,
-                                      uid: t.uid,
-                                      sessionPriceSAR: Number(editVals.sSAR),
-                                      sessionPriceEGP: Number(editVals.sEGP),
-                                      teacherPayoutSAR: Number(editVals.tSAR),
-                                      teacherPayoutEGP: Number(editVals.tEGP),
-                                    }),
-                                  });
-                                  const d = await res.json();
-                                  if (d?.ok) {
-                                    setRequestActionNotice(`✅ تم حفظ تسعير الطالب وأجر أ/ ${t.displayName} بنجاح!`);
-                                    fetchTeacherPayouts();
-                                  }
-                                }}
-                                className="self-start rounded-lg bg-slate-900 dark:bg-slate-700 text-white px-2.5 py-1 text-[10px] font-bold"
-                              >
-                                حفظ الأسعار
-                              </button>
-                            </div>
-                          </td>
                           <td className="px-4 py-3">
                             <p className="font-bold text-emerald-600">{t.paidSessionsCount} حصة مدفوعة</p>
                             <p className="text-[11px] text-slate-500">{t.totalEarnedSAR} ر.س / {t.totalEarnedEGP} ج.م</p>
@@ -1421,8 +1523,7 @@ export default function AdminDashboardPage() {
                             </button>
                           </td>
                         </tr>
-                        );
-                      })}
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -1571,7 +1672,7 @@ export default function AdminDashboardPage() {
                     <span>طلبات الاشتراك وإيصالات الدفع ({subRequests.length})</span>
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    راجع الإيصالات المرسلة عبر بوت تيليجرام ووافق عليها لإرسال كود التفعيل للطالب تلقائياً.
+                    راجع إيصالات الاشتراكات أو الحصص الخاصة. اعتماد إيصال الحصة يفعّل الحجز ويرسل إشعاراً للطرفين.
                   </p>
                 </div>
                 <button
@@ -1622,6 +1723,11 @@ export default function AdminDashboardPage() {
                             <p className="font-bold text-primary-600 dark:text-gold-400">
                               {reqItem.planName || reqItem.paymentMethod || 'طلب اشتراك / إيصال'}
                             </p>
+                            {reqItem.requestType === 'booking_payment' && (
+                              <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                حصة خاصة — {reqItem.amountSAR} ر.س / {reqItem.amountEGP} ج.م
+                              </p>
+                            )}
                             {reqItem.caption && (
                               <p className="text-[11px] text-slate-500">{reqItem.caption}</p>
                             )}
@@ -1662,12 +1768,19 @@ export default function AdminDashboardPage() {
                                   ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
                                   : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-gold-400'
                             }`}>
-                              {reqItem.status === 'approved' ? 'مقبول' : reqItem.status === 'rejected' ? 'مرفوض' : 'بانتظار المراجعة'}
+                              {reqItem.status === 'approved'
+                                ? 'مقبول'
+                                : reqItem.status === 'rejected'
+                                  ? 'مرفوض'
+                                  : reqItem.status === 'pending_review'
+                                    ? 'الإيصال بانتظار المراجعة'
+                                    : 'بانتظار المراجعة'}
                             </span>
                           </td>
                           <td className="px-4 py-3 space-y-1.5">
                             {reqItem.status !== 'approved' ? (
                               <>
+                                {reqItem.requestType !== 'booking_payment' && (
                                 <div className="flex flex-wrap gap-1.5">
                                   <select
                                     value={selectedReqPlan[reqItem.id] || reqItem.planId || 'term'}
@@ -1698,6 +1811,7 @@ export default function AdminDashboardPage() {
                                     </select>
                                   )}
                                 </div>
+                                )}
 
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <button
@@ -1705,15 +1819,19 @@ export default function AdminDashboardPage() {
                                     onClick={() => handleRequestAction(reqItem, 'activate_direct')}
                                     className="rounded-lg bg-primary-600 hover:bg-primary-700 text-white px-2.5 py-1 text-[11px] font-bold"
                                   >
-                                    تفعيل مباشر (بدون كود)
+                                    {reqItem.requestType === 'booking_payment'
+                                      ? 'تأكيد دفع الحصة وتفعيلها'
+                                      : 'تفعيل مباشر (بدون كود)'}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRequestAction(reqItem, 'approve')}
-                                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
-                                  >
-                                    إرسال كود
-                                  </button>
+                                  {reqItem.requestType !== 'booking_payment' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestAction(reqItem, 'approve')}
+                                      className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                                    >
+                                      إرسال كود
+                                    </button>
+                                  )}
                                   {reqItem.status !== 'rejected' && (
                                     <button
                                       type="button"

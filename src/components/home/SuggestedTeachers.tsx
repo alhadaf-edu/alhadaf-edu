@@ -102,10 +102,7 @@ export default function SuggestedTeachers() {
               </p>
             </div>
 
-            <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-[11px]">
-              <span className="font-black text-emerald-600 dark:text-emerald-400">
-                {t.sessionPriceSAR} ر.س / الحصة
-              </span>
+            <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-end text-[11px]">
               {t.demoVideos?.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-slate-500">
                   <Video className="h-3 w-3" />
