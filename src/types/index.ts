@@ -266,6 +266,8 @@ export interface LiveClass {
   supervisorName: string;
   supervisorEmail: string;
   supervisorCountry: CountryCode;
+  audienceMode?: 'all_students' | 'teacher_students' | 'selected_students';
+  recipientStudentIds?: string[];
   attendeesCount?: number;
   attendees?: LiveClassAttendee[];
   createdAt: string;

@@ -1,57 +1,55 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createLiveKitToken } from '@/lib/livekit';
-import { canManageLiveClass, normalizeRole } from '@/lib/rbac';
-import { CountryCode } from '@/types';
+import { authenticateLiveClassRequest } from '@/lib/liveClassAuth';
+import { canJoinLiveClass, isLiveClassManager } from '@/lib/liveClassRecipients';
+import { LiveClass } from '@/types';
+import { readJsonStore } from '@/lib/cloudinaryStore';
+import { db } from '@/lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول للانضمام إلى الحصة.' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { 
-      roomName, 
-      userId, 
-      userName, 
-      userRole, 
-      userEmail, 
-      userCountry = 'sa', 
-      classCountry = 'sa',
-      isHostRequest = false 
-    } = body;
-
-    if (!roomName || !userId) {
-      return NextResponse.json(
-        { error: 'roomName and userId are required' },
-        { status: 400 }
-      );
+    if (!body.classId) {
+      return NextResponse.json({ error: 'معرف الحصة مطلوب للانضمام.' }, { status: 400 });
     }
 
-    const normRole = normalizeRole(userRole, userEmail);
-
-    // If attempting to join as Host/Supervisor, verify RBAC authorization
-    if (isHostRequest) {
-      const check = canManageLiveClass(
-        { role: normRole, email: userEmail, assignedCountry: userCountry as CountryCode },
-        classCountry as CountryCode
-      );
-
-      if (!check.allowed) {
-        return NextResponse.json(
-          { error: check.reason || 'ليس لديك صلاحية لإدارة هذه الحصة المباشرة.' },
-          { status: 403 }
-        );
-      }
+    const stored = await readJsonStore<LiveClass[]>('live_classes_store', []);
+    let liveClass = stored.find((item) => item.id === body.classId);
+    if (!liveClass && db) {
+      const snapshot = await getDoc(doc(db, 'live_classes', body.classId));
+      if (snapshot.exists()) liveClass = snapshot.data() as LiveClass;
+    }
+    if (
+      !liveClass ||
+      (liveClass as LiveClass & { isDeleted?: boolean }).isDeleted ||
+      String(liveClass.status).toLowerCase() === 'deleted' ||
+      !canJoinLiveClass(liveClass, caller)
+    ) {
+      return NextResponse.json({ error: 'الحصة غير موجودة أو ليس لديك صلاحية دخولها.' }, { status: 403 });
     }
 
-    // Generate Token
+    const isClassManager = isLiveClassManager(liveClass, caller);
+    if (body.roomName !== liveClass.roomName) {
+      return NextResponse.json({ error: 'اسم غرفة الحصة غير صالح.' }, { status: 400 });
+    }
+
     const result = await createLiveKitToken({
-      roomName,
-      userId,
-      userName: userName || 'مشارك',
-      userRole: normRole,
-      userEmail,
-      userCountry: userCountry as CountryCode,
-      classCountry: classCountry as CountryCode,
+      roomName: liveClass.roomName,
+      userId: caller.uid,
+      userName: caller.displayName,
+      userRole: caller.role,
+      userEmail: caller.email,
+      userCountry: caller.country,
+      classCountry: liveClass.countryId,
+      isClassManager,
     });
 
     return NextResponse.json(result);

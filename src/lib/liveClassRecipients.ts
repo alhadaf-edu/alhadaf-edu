@@ -1,0 +1,74 @@
+import { readJsonStore } from '@/lib/cloudinaryStore';
+import { BookingRequest, LiveClass } from '@/types';
+import { normalizeSubjectName } from '@/lib/subjectPricing';
+
+export interface LiveClassStudentRecipient {
+  uid: string;
+  name: string;
+  telegramId?: number;
+}
+
+export async function getLiveClassRoster(
+  subjectName: string,
+  teacherUid?: string
+): Promise<LiveClassStudentRecipient[]> {
+  const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
+  const unique = new Map<string, LiveClassStudentRecipient>();
+
+  for (const booking of bookings) {
+    if (
+      booking.status !== 'active_paid' ||
+      normalizeSubjectName(booking.subject) !== normalizeSubjectName(subjectName) ||
+      (teacherUid && booking.teacherUid !== teacherUid)
+    ) {
+      continue;
+    }
+    unique.set(booking.studentUid, {
+      uid: booking.studentUid,
+      name: booking.studentName,
+      telegramId: booking.studentTelegramId,
+    });
+  }
+
+  return Array.from(unique.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+export function getLiveClassRecipients(
+  liveClass: LiveClass,
+  roster: LiveClassStudentRecipient[]
+): LiveClassStudentRecipient[] {
+  const allowedIds = new Set(liveClass.recipientStudentIds || []);
+  if (liveClass.audienceMode === 'teacher_students' || liveClass.audienceMode === 'selected_students') {
+    return roster.filter((student) => allowedIds.has(student.uid));
+  }
+  return [];
+}
+
+export function canJoinLiveClass(
+  liveClass: LiveClass,
+  user: { uid: string; role: string; country: string; gradeNumber?: number; stage?: string }
+): boolean {
+  if (isLiveClassManager(liveClass, user)) return true;
+
+  if (user.role !== 'STUDENT') return false;
+
+  if (liveClass.audienceMode === 'selected_students' || liveClass.audienceMode === 'teacher_students') {
+    return (liveClass.recipientStudentIds || []).includes(user.uid);
+  }
+  return (
+    user.country === liveClass.countryId &&
+    user.gradeNumber === liveClass.gradeNumber &&
+    user.stage === liveClass.stage
+  );
+}
+
+export function isLiveClassManager(
+  liveClass: LiveClass,
+  user: { uid: string; role: string; country: string }
+): boolean {
+  return (
+    user.role === 'SUPER_ADMIN' ||
+    (user.role === 'TEACHER' && user.uid === liveClass.supervisorId) ||
+    (user.role === 'COUNTRY_SUPERVISOR' && user.country === liveClass.countryId)
+  );
+}

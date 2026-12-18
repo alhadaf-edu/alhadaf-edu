@@ -4,6 +4,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { ARAB_COUNTRIES, STAGES, SUBJECTS, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
 import { LiveClass, LiveClassStatus, CountryCode, StageType } from '@/types';
+import { getLiveClassAuthHeaders } from '@/lib/liveClassClient';
+import { LiveClassStudentRecipient } from '@/lib/liveClassRecipients';
+import { normalizeSubjectName } from '@/lib/subjectPricing';
 import { 
   Radio, 
   Video, 
@@ -85,6 +88,11 @@ export default function LiveClassesPage() {
   const [formUnitTitle, setFormUnitTitle] = useState('');
   const [formScheduledDate, setFormScheduledDate] = useState('');
   const [formScheduledTime, setFormScheduledTime] = useState('');
+  const [audienceMode, setAudienceMode] = useState<'all_students' | 'teacher_students' | 'selected_students'>('all_students');
+  const [eligibleStudents, setEligibleStudents] = useState<LiveClassStudentRecipient[]>([]);
+  const [selectedRecipientIds, setSelectedRecipientIds] = useState<string[]>([]);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [teacherSubjects, setTeacherSubjects] = useState<string[]>([]);
 
   // Helper to show temporary toast
   const showToast = (msg: string) => {
@@ -92,82 +100,103 @@ export default function LiveClassesPage() {
     setTimeout(() => setToastMessage(''), 4000);
   };
 
-  // Fetch classes from backend API with instant localStorage cache
+  // The server response is authoritative: cached classes may belong to another audience.
   const fetchClasses = useCallback(async () => {
     try {
-      // 0. Clean legacy storage keys if any
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('alhadaf_live_classes_v2');
-        localStorage.removeItem('alhadaf_live_classes');
+      if (!user) {
+        setClasses([]);
+        return;
       }
-
-      // 1. Instant Cache from LocalStorage
-      let localList: LiveClass[] = [];
-      const cached = typeof window !== 'undefined' ? localStorage.getItem(LIVE_CLASSES_STORAGE_KEY) : null;
-      if (cached) {
-        try {
-          localList = JSON.parse(cached);
-          if (Array.isArray(localList) && localList.length > 0) {
-            setClasses(localList);
-            setLoading(false);
-          }
-        } catch {}
-      }
-
-      // 2. Fetch from API
-      const res = await fetch(`/api/live-classes?userId=${user?.uid || ''}&role=${profile?.role || 'STUDENT'}&country=${userCountry || 'sa'}&targetCountry=${selectedCountryFilter}`);
+      const headers = await getLiveClassAuthHeaders(user);
+      const res = await fetch(`/api/live-classes?targetCountry=${selectedCountryFilter}`, { headers });
       const data = await res.json();
-      if (data.success && Array.isArray(data.classes)) {
-        const deletedSet = new Set<string>(Array.isArray(data.deletedIds) ? data.deletedIds : []);
-
-        // Filter out any locally cached class that was deleted on server
-        localList = localList.filter((c: LiveClass) => c && c.id && !deletedSet.has(c.id));
-
-        // Merge API with local items using a Map keyed by id
-        const map = new Map<string, LiveClass>();
-        localList.forEach((c: LiveClass) => {
-          if (c && c.id && !deletedSet.has(c.id)) map.set(c.id, c);
-        });
-
-        data.classes.forEach((c: LiveClass) => {
-          if (c && c.id && !deletedSet.has(c.id)) {
-            const existing = map.get(c.id);
-            if (!existing) {
-              map.set(c.id, c);
-            } else {
-              const statusOrder: Record<string, number> = { 'ended': 3, 'live': 2, 'scheduled': 1 };
-              const existingScore = statusOrder[(existing.status || '').toLowerCase()] || 0;
-              const newScore = statusOrder[(c.status || '').toLowerCase()] || 0;
-              map.set(c.id, newScore >= existingScore ? c : existing);
-            }
-          }
-        });
-
-        // Apply dynamic resolved status based on exact schedule time
-        const resolvedList = Array.from(map.values()).map((c) => {
-          const effectiveStatus = resolveClassStatus(c);
-          return { ...c, status: effectiveStatus };
-        });
-
-        const merged = resolvedList.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime());
-        setClasses(merged);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(LIVE_CLASSES_STORAGE_KEY, JSON.stringify(merged));
-        }
+      if (!res.ok || !data.success || !Array.isArray(data.classes)) {
+        throw new Error(data.error || 'تعذر تحميل الحصص المباشرة.');
       }
-    } catch (e) {
-      console.warn('Could not fetch live classes from API:', e);
+
+      const resolved = data.classes.map((item: LiveClass) => ({
+        ...item,
+        status: resolveClassStatus(item),
+      }));
+      resolved.sort((a: LiveClass, b: LiveClass) =>
+        new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()
+      );
+      setClasses(resolved);
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(LIVE_CLASSES_STORAGE_KEY);
+      }
+    } catch (error) {
+      setClasses([]);
+      console.error('Could not fetch live classes from API:', error);
     } finally {
       setLoading(false);
     }
-  }, [selectedCountryFilter, userCountry, user?.uid, profile?.role]);
+  }, [selectedCountryFilter, user]);
 
-  // Real-time synchronization across all devices — polls every 2 seconds
+  // Refresh regularly without overloading authentication and persistence services.
   useEffect(() => {
     fetchClasses();
-    const interval = setInterval(fetchClasses, 2000);
+    const interval = setInterval(fetchClasses, 15000);
     return () => clearInterval(interval);
   }, [fetchClasses]);
+
+  useEffect(() => {
+    if (!isTeacher || !user) {
+      setTeacherSubjects([]);
+      return;
+    }
+
+    let active = true;
+    const loadTeacherSubjects = async () => {
+      try {
+        const headers = await getLiveClassAuthHeaders(user);
+        const response = await fetch(`/api/teachers?uid=${encodeURIComponent(user.uid)}`, { headers });
+        const data = await response.json();
+        if (active && data.ok && Array.isArray(data.teacher?.subjects)) {
+          setTeacherSubjects(data.teacher.subjects);
+          if (data.teacher.country) setFormCountry(data.teacher.country);
+        }
+      } catch (error) {
+        console.error('Could not load teacher subjects:', error);
+      }
+    };
+    loadTeacherSubjects();
+    return () => { active = false; };
+  }, [isTeacher, user]);
+
+  useEffect(() => {
+    setModalError('');
+    if (!isModalOpen || audienceMode === 'all_students' || !formSubjectName || !user) {
+      setEligibleStudents([]);
+      setSelectedRecipientIds([]);
+      setRosterLoading(false);
+      return;
+    }
+
+    let active = true;
+    setRosterLoading(true);
+    const loadRoster = async () => {
+      try {
+        const headers = await getLiveClassAuthHeaders(user);
+        const query = new URLSearchParams({ subjectName: formSubjectName });
+        const response = await fetch(`/api/live-classes/roster?${query}`, { headers });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || 'تعذر تحميل الطلاب المسجلين.');
+        }
+        if (active) setEligibleStudents(data.students || []);
+      } catch (error) {
+        if (active) {
+          setEligibleStudents([]);
+          setModalError(error instanceof Error ? error.message : 'تعذر تحميل الطلاب المسجلين.');
+        }
+      } finally {
+        if (active) setRosterLoading(false);
+      }
+    };
+    loadRoster();
+    return () => { active = false; };
+  }, [isModalOpen, audienceMode, formSubjectName, user]);
 
   // Handle Copy Link
   const handleCopyLink = (classId: string) => {
@@ -180,30 +209,19 @@ export default function LiveClassesPage() {
 
   // Handle Class Status Change (Start / End)
   const handleStatusChange = async (classId: string, newStatus: LiveClassStatus) => {
-    // 1. Instant local update
-    const updated = classes.map(c => c.id === classId ? { ...c, status: newStatus } : c);
-    setClasses(updated);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(LIVE_CLASSES_STORAGE_KEY, JSON.stringify(updated));
-    }
-    showToast(newStatus === 'live' || newStatus === 'LIVE' ? '🔴 تم بدء البث المباشر للحصة!' : '🏁 تم إنهاء الحصة.');
-
-    // 2. Background API call
     try {
-      await fetch('/api/live-classes', {
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch('/api/live-classes', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: classId,
-          status: newStatus,
-          userId: user?.uid,
-          role: profile?.role,
-          userEmail: user?.email,
-          country: userCountry
-        })
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: classId, status: newStatus }),
       });
-    } catch (e) {
-      console.warn('Status sync note:', e);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تحديث الحصة.');
+      setClasses((current) => current.map((item) => item.id === classId ? data.liveClass : item));
+      showToast(newStatus === 'live' || newStatus === 'LIVE' ? '🔴 تم بدء البث المباشر للحصة!' : '🏁 تم إنهاء الحصة.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'تعذر تحديث الحصة.');
     }
   };
 
@@ -211,21 +229,18 @@ export default function LiveClassesPage() {
   const handleDeleteClass = async (classId: string) => {
     if (!confirm('هل أنت متأكد من حذف هذه الحصة الافتراضية نهائياً؟')) return;
 
-    // 1. Instant local delete
-    const filtered = classes.filter(c => c.id !== classId);
-    setClasses(filtered);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(LIVE_CLASSES_STORAGE_KEY, JSON.stringify(filtered));
-    }
-    showToast('🗑️ تم حذف الحصة بنجاح');
-
-    // 2. Background API call
     try {
-      await fetch(`/api/live-classes?id=${classId}&userId=${user?.uid}&role=${profile?.role}&userEmail=${user?.email}&country=${userCountry}`, {
-        method: 'DELETE'
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch(`/api/live-classes?id=${encodeURIComponent(classId)}`, {
+        method: 'DELETE',
+        headers,
       });
-    } catch (e) {
-      console.warn('Delete sync note:', e);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر حذف الحصة.');
+      setClasses((current) => current.filter((item) => item.id !== classId));
+      showToast('🗑️ تم حذف الحصة بنجاح');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'تعذر حذف الحصة.');
     }
   };
 
@@ -233,20 +248,18 @@ export default function LiveClassesPage() {
   const handleDeleteAllClasses = async () => {
     if (!confirm('⚠️ تحذير: هل أنت متأكد من حذف *جميع الحصص* نهائياً؟ هذا الإجراء لا يمكن التراجع عنه وسيحذف الحصص من جميع الطلاب.')) return;
 
-    // 1. Instant local wipe
-    setClasses([]);
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem(LIVE_CLASSES_STORAGE_KEY);
-    }
-    showToast('🧹 تم مسح جميع الحصص بنجاح');
-
-    // 2. Background API call to global delete endpoint
     try {
-      await fetch('/api/live-classes?all=true', {
-        method: 'DELETE'
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch('/api/live-classes?all=true', {
+        method: 'DELETE',
+        headers,
       });
-    } catch (e) {
-      console.warn('Delete all sync note:', e);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر حذف الحصص.');
+      setClasses([]);
+      showToast('🧹 تم مسح جميع الحصص بنجاح');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'تعذر حذف الحصص.');
     }
   };
 
@@ -262,86 +275,71 @@ export default function LiveClassesPage() {
       setModalError('يرجى تحديد تاريخ ووقت الحصة');
       return;
     }
-
-    setModalSubmitting(true);
-    const scheduledDateTime = new Date(`${formScheduledDate}T${formScheduledTime}`).toISOString();
-    const classId = `class_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const roomName = `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-
-    const newClassItem: LiveClass = {
-      id: classId,
-      title: formTitle.trim(),
-      description: formDescription.trim(),
-      countryId: formCountry,
-      stage: formStage,
-      gradeNumber: Number(formGrade) || 1,
-      subjectId: formSubjectId || 'general',
-      subjectName: formSubjectName || 'حصة عامة',
-      unitTitle: formUnitTitle.trim() || undefined,
-      scheduledAt: scheduledDateTime,
-      status: 'scheduled',
-      roomName,
-      supervisorId: user?.uid || 'supervisor',
-      supervisorName: profile?.displayName || user?.displayName || 'المشرف المعتمد',
-      supervisorEmail: user?.email || '',
-      supervisorCountry: userCountry || formCountry,
-      attendeesCount: 0,
-      attendees: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-    // 1. Instant Local State & LocalStorage Persistence (0ms delay)
-    const updatedList = [newClassItem, ...classes];
-    setClasses(updatedList);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(LIVE_CLASSES_STORAGE_KEY, JSON.stringify(updatedList));
+    if (!formSubjectName) {
+      setModalError('يرجى اختيار المادة الدراسية');
+      return;
+    }
+    if (audienceMode === 'selected_students' && selectedRecipientIds.length === 0) {
+      setModalError('يرجى اختيار طالب واحد على الأقل');
+      return;
     }
 
-    // 2. Close Modal & Reset Form Immediately
-    setIsModalOpen(false);
-    setFormTitle('');
-    setFormDescription('');
-    setFormUnitTitle('');
-    setFormScheduledDate('');
-    setFormScheduledTime('');
-    setModalSubmitting(false);
-    showToast('🎉 تم جدولة الحصة الافتراضية وحفظها بنجاح!');
-
-    // 3. Background Sync with Server & Firestore
+    setModalSubmitting(true);
     try {
-      fetch('/api/live-classes', {
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch('/api/live-classes', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: newClassItem.id,
-          roomName: newClassItem.roomName,
-          title: newClassItem.title,
-          description: newClassItem.description,
-          countryId: newClassItem.countryId,
-          stage: newClassItem.stage,
-          gradeNumber: newClassItem.gradeNumber,
-          subjectId: newClassItem.subjectId,
-          subjectName: newClassItem.subjectName,
-          unitTitle: newClassItem.unitTitle,
-          scheduledAt: newClassItem.scheduledAt,
-          creatorId: newClassItem.supervisorId,
-          creatorName: newClassItem.supervisorName,
-          creatorEmail: newClassItem.supervisorEmail,
-          creatorRole: profile?.role || 'COUNTRY_SUPERVISOR',
-          creatorCountry: userCountry || formCountry,
-          notifyStudents: true
-        })
-      }).catch(err => console.warn('Background sync note:', err));
-    } catch (err) {
-      console.warn('Network sync notice:', err);
+          title: formTitle.trim(),
+          description: formDescription.trim(),
+          countryId: formCountry,
+          stage: formStage,
+          gradeNumber: Number(formGrade) || 1,
+          subjectId: formSubjectId || 'general',
+          subjectName: formSubjectName,
+          unitTitle: formUnitTitle.trim(),
+          scheduledAt: new Date(`${formScheduledDate}T${formScheduledTime}`).toISOString(),
+          audienceMode,
+          recipientStudentIds: selectedRecipientIds,
+          notifyStudents: true,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'تعذر جدولة الحصة.');
+      }
+
+      setClasses((current) => [data.liveClass, ...current.filter((item) => item.id !== data.liveClass.id)]);
+      setIsModalOpen(false);
+      setFormTitle('');
+      setFormDescription('');
+      setFormUnitTitle('');
+      setFormScheduledDate('');
+      setFormScheduledTime('');
+      setAudienceMode('all_students');
+      setSelectedRecipientIds([]);
+      showToast(data.notificationError
+        ? `تم حفظ الحصة. ${data.notificationError}`
+        : `تمت جدولة الحصة وإرسال الرابط إلى ${data.notifiedCount} طالب.`);
+    } catch (error) {
+      setModalError(error instanceof Error ? error.message : 'تعذر جدولة الحصة.');
+    } finally {
+      setModalSubmitting(false);
     }
   };
 
   // Filter Classes
   const countryObj = ARAB_COUNTRIES.find(c => (c.code || c.id) === (isSuperAdmin ? selectedCountryFilter : userCountry));
   const stagesForSelected = getStagesForCountry(formCountry);
-  const subjectsForSelected = getSubjectsForCountry(formCountry, formStage, formGrade);
+  const allSubjectsForSelected = getSubjectsForCountry(formCountry, formStage, formGrade);
+  const subjectsForSelected = isTeacher
+    ? allSubjectsForSelected.filter((subject) =>
+        teacherSubjects.some((teacherSubject) =>
+          normalizeSubjectName(teacherSubject) === normalizeSubjectName(subject.name)
+        )
+      )
+    : allSubjectsForSelected;
 
   const filteredClasses = classes.filter(item => {
     // Country Filter
@@ -367,7 +365,7 @@ export default function LiveClassesPage() {
   const canUserManageClass = (item: LiveClass) => {
     if (isSuperAdmin) return true;
     if (isCountrySupervisor && (userCountry === item.countryId || profile?.assignedCountry === item.countryId)) return true;
-    if (isTeacher && (item.supervisorId === user?.uid || userCountry === item.countryId)) return true;
+    if (isTeacher && item.supervisorId === user?.uid) return true;
     return false;
   };
 
@@ -425,27 +423,27 @@ export default function LiveClassesPage() {
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-3">
+              {isSuperAdmin && (
+                <button
+                  onClick={handleDeleteAllClasses}
+                  className="flex items-center gap-2 bg-red-900/50 hover:bg-red-600 text-red-200 hover:text-white font-bold px-4 py-3.5 rounded-2xl shadow-lg border border-red-700/50 transition-all hover:scale-[1.02] active:scale-[0.98]"
+                  title="حذف جميع الحصص (إعادة ضبط)"
+                >
+                  <Trash2 className="w-5 h-5" />
+                  <span className="hidden sm:inline">مسح الكل</span>
+                </button>
+              )}
               {isSupervisorOrAdmin && (
-                <>
-                  <button
-                    onClick={handleDeleteAllClasses}
-                    className="flex items-center gap-2 bg-red-900/50 hover:bg-red-600 text-red-200 hover:text-white font-bold px-4 py-3.5 rounded-2xl shadow-lg border border-red-700/50 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                    title="حذف جميع الحصص (إعادة ضبط)"
-                  >
-                    <Trash2 className="w-5 h-5" />
-                    <span className="hidden sm:inline">مسح الكل</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setFormCountry(isSuperAdmin ? (selectedCountryFilter === 'all' ? 'sa' : selectedCountryFilter) : (userCountry || 'sa'));
-                      setIsModalOpen(true);
-                    }}
-                    className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold px-6 py-3.5 rounded-2xl shadow-lg shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                  >
-                    <Plus className="w-5 h-5" />
-                    <span>جدولة حصة جديدة</span>
-                  </button>
-                </>
+                <button
+                  onClick={() => {
+                    setFormCountry(isSuperAdmin ? (selectedCountryFilter === 'all' ? 'sa' : selectedCountryFilter) : (userCountry || 'sa'));
+                    setIsModalOpen(true);
+                  }}
+                  className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold px-6 py-3.5 rounded-2xl shadow-lg shadow-emerald-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <Plus className="w-5 h-5" />
+                  <span>جدولة حصة جديدة</span>
+                </button>
               )}
             </div>
           </div>
@@ -756,16 +754,22 @@ export default function LiveClassesPage() {
                           <button
                             onClick={async () => {
                               try {
+                                const headers = await getLiveClassAuthHeaders(user);
                                 const res = await fetch('/api/live-classes', {
                                   method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
+                                  headers: { ...headers, 'Content-Type': 'application/json' },
                                   body: JSON.stringify({ id: item.id, action: 'notify_students' }),
                                 });
                                 const d = await res.json();
-                                if (d?.success) {
-                                  showToast('تم إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام!');
-                                }
-                              } catch {}
+                                if (!res.ok || !d?.success) throw new Error(d.error || 'تعذر إرسال الإشعارات.');
+                                showToast(
+                                  d.notificationFailureCount || d.telegramFailureCount
+                                    ? `وصل إشعار المنصة إلى ${d.notifiedCount} طالب؛ تعذر إشعار المنصة لـ ${d.notificationFailureCount || 0} وتيليجرام لـ ${d.telegramFailureCount || 0}.`
+                                    : `تم إرسال الرابط إلى ${d.notifiedCount} طالب.`
+                                );
+                              } catch (error) {
+                                showToast(error instanceof Error ? error.message : 'تعذر إرسال الإشعارات.');
+                              }
                             }}
                             className="py-1.5 px-3 rounded-xl bg-[#4F5DE4]/20 hover:bg-[#4F5DE4]/30 text-[#aab5f5] text-xs font-semibold border border-[#4F5DE4]/30 transition-colors inline-flex items-center gap-1"
                             title="إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام"
@@ -821,7 +825,7 @@ export default function LiveClassesPage() {
                 <div>
                   <h3 className="text-xl font-bold text-white">جدولة حصة افتراضية جديدة</h3>
                   <p className="text-xs text-slate-400">
-                    بصفتك {isSuperAdmin ? 'المشرف العام' : `مشرف دولة ${countryObj?.name || ''}`}
+                        بصفتك {isSuperAdmin ? 'المشرف العام' : isTeacher ? 'المعلم' : `مشرف دولة ${countryObj?.name || ''}`}
                   </p>
                 </div>
               </div>
@@ -849,7 +853,12 @@ export default function LiveClassesPage() {
                 {isSuperAdmin ? (
                   <select
                     value={formCountry}
-                    onChange={(e) => setFormCountry(e.target.value as CountryCode)}
+                      onChange={(e) => {
+                        setFormCountry(e.target.value as CountryCode);
+                        setFormSubjectId('');
+                        setFormSubjectName('');
+                        setSelectedRecipientIds([]);
+                      }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                   >
                     {ARAB_COUNTRIES.map((c) => {
@@ -890,7 +899,12 @@ export default function LiveClassesPage() {
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">المرحلة الدراسية:</label>
                   <select
                     value={formStage}
-                    onChange={(e) => setFormStage(e.target.value as StageType)}
+                    onChange={(e) => {
+                      setFormStage(e.target.value as StageType);
+                      setFormSubjectId('');
+                      setFormSubjectName('');
+                      setSelectedRecipientIds([]);
+                    }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                   >
                     {stagesForSelected.map((st) => (
@@ -902,7 +916,12 @@ export default function LiveClassesPage() {
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">الصف الدراسي:</label>
                   <select
                     value={formGrade}
-                    onChange={(e) => setFormGrade(Number(e.target.value))}
+                    onChange={(e) => {
+                      setFormGrade(Number(e.target.value));
+                      setFormSubjectId('');
+                      setFormSubjectName('');
+                      setSelectedRecipientIds([]);
+                    }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                   >
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((g) => (
@@ -921,7 +940,8 @@ export default function LiveClassesPage() {
                     onChange={(e) => {
                       setFormSubjectId(e.target.value);
                       const sub = subjectsForSelected.find(s => s.id === e.target.value);
-                      if (sub) setFormSubjectName(sub.name);
+                      setFormSubjectName(sub?.name || '');
+                      setSelectedRecipientIds([]);
                     }}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                   >
@@ -930,6 +950,9 @@ export default function LiveClassesPage() {
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
+                  {isTeacher && subjectsForSelected.length === 0 && (
+                    <p className="mt-1 text-xs text-amber-300">لا توجد مادة مسجلة لك في هذا الصف؛ اختر صفًا آخر أو حدّث مواد ملفك.</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">الوحدة أو الفصل (اختياري):</label>
@@ -941,6 +964,93 @@ export default function LiveClassesPage() {
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
+              </div>
+
+              {/* Class Audience */}
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-2">من يمكنه دخول الحصة؟</label>
+                  <div className="space-y-2 text-sm text-slate-300">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name="classAudience"
+                        checked={audienceMode === 'all_students'}
+                        onChange={() => setAudienceMode('all_students')}
+                        className="mt-1 accent-emerald-500"
+                      />
+                      <span>كل الطلاب في الدولة والمرحلة والصف المحددين</span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name="classAudience"
+                        checked={audienceMode === 'teacher_students'}
+                        onChange={() => setAudienceMode('teacher_students')}
+                        className="mt-1 accent-emerald-500"
+                      />
+                      <span>الطلاب المسجلون والمدفوعون في هذه المادة {isTeacher ? 'معي' : ''}</span>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        name="classAudience"
+                        checked={audienceMode === 'selected_students'}
+                        onChange={() => setAudienceMode('selected_students')}
+                        className="mt-1 accent-emerald-500"
+                      />
+                      <span>اختيار طلاب محددين من المسجلين في المادة</span>
+                    </label>
+                  </div>
+                </div>
+
+                {audienceMode !== 'all_students' && (
+                  <div className="space-y-2 border-t border-slate-800 pt-3">
+                    {rosterLoading ? (
+                      <p className="text-xs text-slate-400">جاري تحميل الطلاب المسجلين...</p>
+                    ) : eligibleStudents.length === 0 ? (
+                      <p className="text-xs text-amber-300">لا يوجد طلاب مسجلون ومدفوعون لهذه المادة.</p>
+                    ) : audienceMode === 'teacher_students' ? (
+                      <p className="text-xs text-emerald-300">
+                        سيتم إرسال الرابط إلى {eligibleStudents.length} طالب مسجل في هذه المادة.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-slate-400">حدد الطلاب الذين سيصلهم الرابط والإشعار:</p>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRecipientIds(
+                              selectedRecipientIds.length === eligibleStudents.length
+                                ? []
+                                : eligibleStudents.map((student) => student.uid)
+                            )}
+                            className="text-xs text-emerald-300 hover:text-emerald-200"
+                          >
+                            {selectedRecipientIds.length === eligibleStudents.length ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
+                          </button>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {eligibleStudents.map((student) => (
+                            <label key={student.uid} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-900">
+                              <input
+                                type="checkbox"
+                                checked={selectedRecipientIds.includes(student.uid)}
+                                onChange={(event) => setSelectedRecipientIds((current) =>
+                                  event.target.checked
+                                    ? [...current, student.uid]
+                                    : current.filter((uid) => uid !== student.uid)
+                                )}
+                                className="accent-emerald-500"
+                              />
+                              <span className="text-xs text-slate-200">{student.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Date & Time */}

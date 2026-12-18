@@ -1,55 +1,58 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { canManageLiveClass, canAccessCountry, normalizeRole, getUserCountry } from '@/lib/rbac';
-import { BookingRequest, LiveClass, CountryCode } from '@/types';
+import { CountryCode, LiveClass, TeacherProfileData } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, doc, setDoc, getDoc, getDocs, deleteDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, deleteDoc } from 'firebase/firestore';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
-import { sendPlatformAndTelegramNotification } from '@/lib/notify';
-import { getServiceAccountCredentials, getGoogleAccessToken } from '@/lib/firebaseAdmin';
+import { sendPlatformAndTelegramNotifications } from '@/lib/notify';
+import { authenticateLiveClassRequest, getLiveClassStudentProfiles } from '@/lib/liveClassAuth';
+import {
+  canJoinLiveClass,
+  getLiveClassRecipients,
+  getLiveClassRoster,
+  isLiveClassManager,
+} from '@/lib/liveClassRecipients';
+import { getUserCountry, normalizeRole } from '@/lib/rbac';
+import { normalizeSubjectName } from '@/lib/subjectPricing';
 
 export const dynamic = 'force-dynamic';
 
 const LIVE_CLASSES_STORE_KEY = 'live_classes_store';
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app').replace(/\/$/, '');
 
-async function notifyStudentsAboutLiveClass(liveClass: LiveClass): Promise<number> {
+async function notifyStudentsAboutLiveClass(
+  liveClass: LiveClass
+): Promise<{ notifiedCount: number; notificationFailureCount: number; telegramFailureCount: number }> {
   const recipients = new Map<string, number | undefined>();
 
-  // 1. Students who have bookings with this teacher
-  const bookings = await readJsonStore<BookingRequest[]>('bookings_requests', []);
-  for (const b of bookings) {
-    if (b.status === 'rejected') continue;
-    if (b.teacherUid === liveClass.supervisorId || liveClass.supervisorId === 'admin') {
-      if (b.studentUid) {
-        recipients.set(b.studentUid, b.studentTelegramId);
+  if (liveClass.audienceMode === 'all_students' || !liveClass.audienceMode) {
+    const profiles = await getLiveClassStudentProfiles();
+    for (const profile of profiles) {
+      if (
+        !profile.uid ||
+        normalizeRole(profile.role, profile.email) !== 'STUDENT' ||
+        String(profile.status || '').toLowerCase() === 'banned' ||
+        getUserCountry(profile) !== liveClass.countryId ||
+        Number(profile.gradeNumber ?? profile.gradeId) !== liveClass.gradeNumber ||
+        profile.stage !== liveClass.stage
+      ) {
+        continue;
+      }
+      recipients.set(profile.uid, profile.telegramId);
+    }
+  } else {
+    const allowedIds = new Set(liveClass.recipientStudentIds || []);
+    const profiles = await getLiveClassStudentProfiles();
+    for (const profile of profiles) {
+      if (profile.uid && allowedIds.has(profile.uid)) {
+        recipients.set(profile.uid, profile.telegramId);
       }
     }
-  }
-
-  // 2. Also include registered Telegram users from Firebase Auth so students get notified
-  const creds = getServiceAccountCredentials();
-  if (creds) {
-    try {
-      const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-      const authRes = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/projects/${creds.projectId}/accounts:batchGet?maxResults=500`,
-        { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
-      );
-      if (authRes.ok) {
-        const authData = await authRes.json();
-        const accounts = Array.isArray(authData?.users) ? authData.users : [];
-        for (const acc of accounts) {
-          const email = String(acc?.email || '');
-          const uid = String(acc?.localId || '');
-          if (!uid || uid === liveClass.supervisorId) continue;
-          const tgMatch = email.match(/^tg_(\d+)@/);
-          const tgId = tgMatch ? Number(tgMatch[1]) : undefined;
-          if (!recipients.has(uid)) {
-            recipients.set(uid, tgId);
-          }
-        }
+    if (recipients.size < allowedIds.size) {
+      const roster = await getLiveClassRoster(liveClass.subjectName);
+      for (const student of getLiveClassRecipients(liveClass, roster)) {
+        if (!recipients.has(student.uid)) recipients.set(student.uid, student.telegramId);
       }
-    } catch {}
+    }
   }
 
   const classUrl = `${SITE_URL}/live-classes/${liveClass.id}`;
@@ -58,20 +61,27 @@ async function notifyStudentsAboutLiveClass(liveClass: LiveClass): Promise<numbe
     timeStyle: 'short',
   });
 
-  const tasks: Promise<void>[] = [];
-  for (const [uid, tgId] of Array.from(recipients.entries())) {
-    tasks.push(
-      sendPlatformAndTelegramNotification({
+  const result = await sendPlatformAndTelegramNotifications(
+    Array.from(recipients.entries()).map(([uid, tgId]) => ({
         userId: uid,
         telegramId: tgId,
         title: `🎥 حصة مباشرة: ${liveClass.title}`,
-        body: `أعلن المعلم <b>${liveClass.supervisorName}</b> عن حصة مباشرة في مادة <b>${liveClass.subjectName}</b>.\n📅 الموعد: <b>${formattedDate}</b>\n🔗 رابط دخول الحصة:\n${classUrl}`,
+        body: `أعلن المعلم/المشرف ${liveClass.supervisorName} عن حصة مباشرة في مادة ${liveClass.subjectName}.\n📅 الموعد: ${formattedDate}\n🔗 رابط دخول الحصة:\n${classUrl}`,
         link: `/live-classes/${liveClass.id}`,
-      })
-    );
-  }
-  await Promise.allSettled(tasks);
-  return recipients.size;
+      }))
+  );
+  return {
+    notifiedCount: result.notificationCount,
+    notificationFailureCount: result.notificationFailureCount,
+    telegramFailureCount: result.telegramFailureCount,
+  };
+}
+
+function getVisibleLiveClass(liveClass: LiveClass, caller: Awaited<ReturnType<typeof authenticateLiveClassRequest>>) {
+  if (caller && isLiveClassManager(liveClass, caller)) return liveClass;
+  const visibleClass = { ...liveClass };
+  delete visibleClass.recipientStudentIds;
+  return visibleClass;
 }
 
 // Resilient in-memory persistence across serverless invocations
@@ -111,22 +121,17 @@ async function withTimeout<T>(promise: Promise<T>, ms = 2000, fallback: T): Prom
  */
 export async function GET(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول لعرض الحصص.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
-    const userRole = searchParams.get('role');
-    const userEmail = searchParams.get('email');
-    const userCountry = (searchParams.get('country') || 'sa') as CountryCode;
     const requestedCountry = searchParams.get('targetCountry') as CountryCode | null;
 
-    const normRole = normalizeRole(userRole, userEmail);
-
-    let effectiveCountry: CountryCode | 'all' = 'all';
-    if (normRole === 'SUPER_ADMIN') {
-      effectiveCountry = requestedCountry || 'all';
-    } else {
-      // Both COUNTRY_SUPERVISOR and STUDENT see their own country
-      effectiveCountry = userCountry;
-    }
+    const effectiveCountry: string | 'all' =
+      caller.role === 'SUPER_ADMIN' ? requestedCountry || 'all' : caller.country;
 
     // Always try Cloudinary store first (persistent across serverless cold starts), then memory/Firestore
     let liveClasses: LiveClass[] = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
@@ -163,11 +168,13 @@ export async function GET(req: NextRequest) {
     // If specific id requested
     if (id) {
       const single = liveClasses.find(c => c.id === id);
+      if (!single || !canJoinLiveClass(single, caller)) {
+        return NextResponse.json({ error: 'الحصة غير موجودة أو ليس لديك صلاحية دخولها.' }, { status: 404 });
+      }
       return NextResponse.json({
         success: true,
-        count: single ? 1 : 0,
-        deleted: deletedClasses.has(id),
-        classes: single ? [single] : []
+        count: 1,
+        classes: [getVisibleLiveClass(single, caller)]
       });
     }
 
@@ -176,27 +183,26 @@ export async function GET(req: NextRequest) {
       liveClasses = liveClasses.filter(c => c.countryId === effectiveCountry);
     }
 
+    liveClasses = liveClasses.filter((liveClass) => canJoinLiveClass(liveClass, caller));
+
     // Sort by scheduledAt descending
     liveClasses.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime());
+    const visibleClasses = liveClasses.map((liveClass) => getVisibleLiveClass(liveClass, caller));
 
     return NextResponse.json({
       success: true,
       count: liveClasses.length,
       country: effectiveCountry,
-      classes: liveClasses,
+      classes: visibleClasses,
       deletedIds: Array.from(deletedClasses),
       // Timestamp so client can detect stale cache
       syncedAt: new Date().toISOString()
     });
   } catch (err: any) {
-    const valid = memoryClasses.filter(c => !deletedClasses.has(c.id));
     return NextResponse.json({
-      success: true,
-      count: valid.length,
-      classes: valid,
-      deletedIds: Array.from(deletedClasses),
-      syncedAt: new Date().toISOString()
-    });
+      success: false,
+      error: err.message || 'تعذر تحميل الحصص المباشرة.',
+    }, { status: 500 });
   }
 }
 
@@ -205,22 +211,22 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول لإنشاء حصة.' }, { status: 401 });
+    }
+
     const body = await req.json();
-    const { 
-      title, 
-      description, 
-      countryId, 
-      stage, 
-      gradeNumber, 
-      subjectId, 
-      subjectName, 
-      unitTitle, 
-      scheduledAt, 
-      creatorId, 
-      creatorName, 
-      creatorEmail, 
-      creatorRole, 
-      creatorCountry 
+    const {
+      title,
+      description,
+      countryId,
+      stage,
+      gradeNumber,
+      subjectId,
+      subjectName,
+      unitTitle,
+      scheduledAt,
     } = body;
 
     if (!title || !countryId || !scheduledAt) {
@@ -230,14 +236,68 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const classId = body.id || `class_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const roomName = body.roomName || `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    if (caller.role === 'STUDENT') {
+      return NextResponse.json({ error: 'إدارة الحصص المباشرة متاحة للمعلمين والمشرفين فقط.' }, { status: 403 });
+    }
+
+    const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+    const teacherProfile = caller.role === 'TEACHER'
+      ? teachers.find((teacher) => teacher.uid === caller.uid)
+      : undefined;
+    if (caller.role === 'TEACHER' && !teacherProfile) {
+      return NextResponse.json({ error: 'لم يتم العثور على ملف المعلم.' }, { status: 403 });
+    }
+
+    const selectedCountry = caller.role === 'SUPER_ADMIN'
+      ? countryId as CountryCode
+      : (teacherProfile?.country || caller.country);
+    if (caller.role === 'COUNTRY_SUPERVISOR' && countryId !== caller.country) {
+      return NextResponse.json({ error: 'لا يمكنك إنشاء حصة خارج دولتك.' }, { status: 403 });
+    }
+
+    if (
+      caller.role === 'TEACHER' &&
+      !teacherProfile?.subjects?.some(
+        (subject) => normalizeSubjectName(subject) === normalizeSubjectName(subjectName || '')
+      )
+    ) {
+      return NextResponse.json({ error: 'يمكنك إنشاء حصص للمواد المسجلة في ملفك كمعلم فقط.' }, { status: 403 });
+    }
+
+    const audienceMode = ['all_students', 'teacher_students', 'selected_students'].includes(body.audienceMode)
+      ? body.audienceMode as LiveClass['audienceMode']
+      : 'all_students';
+    const roster = audienceMode === 'all_students'
+      ? []
+      : await getLiveClassRoster(subjectName || 'المادة العامة', caller.role === 'TEACHER' ? caller.uid : undefined);
+    let recipientStudentIds: string[] = [];
+
+    if (audienceMode === 'teacher_students') {
+      recipientStudentIds = roster.map((student) => student.uid);
+      if (!recipientStudentIds.length) {
+        return NextResponse.json({ error: 'لا يوجد طلاب مسجلون ومدفوعون لهذه المادة حتى الآن.' }, { status: 400 });
+      }
+    } else if (audienceMode === 'selected_students') {
+      const requestedIds = Array.isArray(body.recipientStudentIds)
+        ? Array.from(new Set<string>(
+            body.recipientStudentIds.filter((id: unknown): id is string => typeof id === 'string')
+          ))
+        : [];
+      const eligibleIds = new Set(roster.map((student) => student.uid));
+      if (!requestedIds.length || requestedIds.some((uid) => !eligibleIds.has(uid))) {
+        return NextResponse.json({ error: 'اختر طلابًا مسجلين ومدفوعي الاشتراك في هذه المادة فقط.' }, { status: 400 });
+      }
+      recipientStudentIds = requestedIds;
+    }
+
+    const classId = `class_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const roomName = `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
     const newClass: LiveClass = {
       id: classId,
       title: title.trim(),
       description: description?.trim() || '',
-      countryId: countryId as CountryCode,
+      countryId: selectedCountry,
       stage: stage || 'secondary',
       gradeNumber: Number(gradeNumber) || 1,
       subjectId: subjectId || 'general',
@@ -246,27 +306,26 @@ export async function POST(req: NextRequest) {
       scheduledAt,
       status: 'scheduled',
       roomName,
-      supervisorId: creatorId || 'admin',
-      supervisorName: creatorName || 'المشرف',
-      supervisorEmail: creatorEmail || '',
-      supervisorCountry: (creatorCountry || countryId) as CountryCode,
+      supervisorId: caller.uid,
+      supervisorName: caller.displayName,
+      supervisorEmail: caller.email,
+      supervisorCountry: selectedCountry,
+      audienceMode,
+      recipientStudentIds,
       attendeesCount: 0,
       attendees: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    // 1. Store in server memory + persistent Cloudinary store
-    const existingIdx = memoryClasses.findIndex(m => m.id === newClass.id);
-    if (existingIdx >= 0) {
-      memoryClasses[existingIdx] = newClass;
-    } else {
-      memoryClasses.unshift(newClass);
-    }
-
     const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
     const storedFiltered = stored.filter(m => m.id !== newClass.id);
-    await writeJsonStore(LIVE_CLASSES_STORE_KEY, [newClass, ...storedFiltered]);
+    const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, [newClass, ...storedFiltered]);
+    if (!saved) {
+      return NextResponse.json({ error: 'تعذر حفظ الحصة. يرجى المحاولة مرة أخرى.' }, { status: 500 });
+    }
+
+    memoryClasses.unshift(newClass);
 
     // 2. Non-blocking background Firestore sync
     if (db) {
@@ -277,8 +336,31 @@ export async function POST(req: NextRequest) {
 
     // 3. Optionally notify students immediately with the live class link
     let notifiedCount = 0;
+    let notificationFailureCount = 0;
+    let telegramFailureCount = 0;
+    let notificationError: string | undefined;
     if (body?.notifyStudents) {
-      notifiedCount = await notifyStudentsAboutLiveClass(newClass);
+      try {
+        const result = await notifyStudentsAboutLiveClass(newClass);
+        notifiedCount = result.notifiedCount;
+        notificationFailureCount = result.notificationFailureCount;
+        telegramFailureCount = result.telegramFailureCount;
+        if (notifiedCount === 0) {
+          notificationError = 'لم يتم العثور على طلاب مطابقين لنطاق الحصة لإرسال الإشعار إليهم.';
+        } else if (notificationFailureCount || telegramFailureCount) {
+          notificationError = [
+            notificationFailureCount
+              ? `لم يتم حفظ إشعار المنصة لـ ${notificationFailureCount} طالب بسبب حد التخزين.`
+              : '',
+            telegramFailureCount
+              ? `تعذر إرسال تيليجرام إلى ${telegramFailureCount} طالب.`
+              : '',
+          ].filter(Boolean).join(' ');
+        }
+      } catch (error) {
+        notificationError = error instanceof Error ? error.message : 'تعذر إرسال إشعارات الحصة.';
+        console.error('Live class notification failed:', error);
+      }
     }
 
     return NextResponse.json({
@@ -286,6 +368,9 @@ export async function POST(req: NextRequest) {
       message: 'تم جدولة الحصة الافتراضية بنجاح!',
       liveClass: newClass,
       notifiedCount,
+      notificationFailureCount,
+      telegramFailureCount,
+      notificationError,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'حدث خطأ أثناء إنشاء الحصة' }, { status: 500 });
@@ -297,6 +382,11 @@ export async function POST(req: NextRequest) {
  */
 export async function PUT(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول لتحديث الحصة.' }, { status: 401 });
+    }
+
     const body = await req.json();
     const { id, classId, status, updates, action } = body;
     const targetId = id || classId;
@@ -307,61 +397,67 @@ export async function PUT(req: NextRequest) {
 
     const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
     const storedItem = stored.find((m) => m.id === targetId);
+    const currentClass = storedItem || memoryClasses.find((m) => m.id === targetId);
+
+    if (!currentClass) {
+      return NextResponse.json({ error: 'الحصة غير موجودة.' }, { status: 404 });
+    }
+    if (!isLiveClassManager(currentClass, caller)) {
+      return NextResponse.json({ error: 'ليس لديك صلاحية إدارة هذه الحصة.' }, { status: 403 });
+    }
 
     if (action === 'notify_students') {
-      const targetClass = storedItem || memoryClasses.find((m) => m.id === targetId);
-      if (!targetClass) {
-        return NextResponse.json({ error: 'الحصة غير موجودة.' }, { status: 404 });
-      }
-      const notifiedCount = await notifyStudentsAboutLiveClass(targetClass);
+      const { notifiedCount, notificationFailureCount, telegramFailureCount } = await notifyStudentsAboutLiveClass(currentClass);
       return NextResponse.json({
         success: true,
         notifiedCount,
+        notificationFailureCount,
+        telegramFailureCount,
         message: 'تم إرسال رابط الحصة في إشعارات الطلاب على المنصة وتيليجرام!',
       });
     }
 
-    const itemIdx = memoryClasses.findIndex(m => m.id === targetId);
-    let updatedClass: LiveClass | null = null;
-
-    if (itemIdx >= 0) {
-      memoryClasses[itemIdx] = {
-        ...memoryClasses[itemIdx],
-        ...(updates || {}),
-        ...(status ? { status } : {}),
-        updatedAt: new Date().toISOString()
-      };
-      updatedClass = memoryClasses[itemIdx];
-    } else if (storedItem) {
-      updatedClass = {
-        ...storedItem,
-        ...(updates || {}),
-        ...(status ? { status } : {}),
-        updatedAt: new Date().toISOString()
-      };
+    const allowedStatuses = ['scheduled', 'live', 'ended', 'cancelled', 'SCHEDULED', 'LIVE', 'ENDED', 'CANCELLED'];
+    if (status && !allowedStatuses.includes(status)) {
+      return NextResponse.json({ error: 'حالة الحصة غير صحيحة.' }, { status: 400 });
     }
 
-    if (updatedClass) {
-      const nextStored = stored.map((m) => (m.id === targetId ? updatedClass! : m));
-      await writeJsonStore(LIVE_CLASSES_STORE_KEY, nextStored);
+    const safeUpdates = updates && typeof updates === 'object'
+      ? Object.fromEntries(
+          Object.entries(updates).filter(([key]) =>
+            ['title', 'description', 'attendeesCount', 'attendees', 'startedAt', 'endedAt'].includes(key)
+          )
+        )
+      : {};
+    const updatedClass: LiveClass = {
+      ...currentClass,
+      ...safeUpdates,
+      ...(status ? { status } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextStored = [updatedClass, ...stored.filter((item) => item.id !== targetId)];
+    const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, nextStored);
+    if (!saved) {
+      return NextResponse.json({ error: 'تعذر حفظ تحديث الحصة.' }, { status: 500 });
     }
+
+    const itemIdx = memoryClasses.findIndex((item) => item.id === targetId);
+    if (itemIdx >= 0) memoryClasses[itemIdx] = updatedClass;
+    else memoryClasses.unshift(updatedClass);
 
     if (db) {
-      const payload = {
-        ...(updates || {}),
-        ...(status ? { status } : {}),
-        updatedAt: new Date().toISOString()
-      };
-      setDoc(doc(db, 'live_classes', targetId), payload, { merge: true }).catch(() => {});
+      setDoc(doc(db, 'live_classes', targetId), updatedClass, { merge: true }).catch((error) => {
+        console.warn('Live class Firestore update failed:', error);
+      });
     }
 
     return NextResponse.json({
       success: true,
       message: 'تم تحديث حالة الحصة بنجاح',
-      liveClass: updatedClass
+      liveClass: updatedClass,
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'تعذر تحديث الحصة.' }, { status: 500 });
   }
 }
 
@@ -370,16 +466,28 @@ export async function PUT(req: NextRequest) {
  */
 export async function DELETE(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول لحذف الحصص.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     const deleteAll = searchParams.get('all') === 'true';
 
     // ── DELETE ALL ─────────────────────────────────────────────────────────────
     if (deleteAll) {
-      const allIds = memoryClasses.map(c => c.id);
+      if (caller.role !== 'SUPER_ADMIN') {
+        return NextResponse.json({ error: 'حذف جميع الحصص متاح للمشرف العام فقط.' }, { status: 403 });
+      }
+      const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+      const allIds = Array.from(new Set([...memoryClasses, ...stored].map((item) => item.id)));
+      const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, []);
+      if (!saved) {
+        return NextResponse.json({ error: 'تعذر حذف الحصص من التخزين.' }, { status: 500 });
+      }
       allIds.forEach(cid => deletedClasses.add(cid));
       memoryClasses.splice(0, memoryClasses.length); // clear array in place
-      await writeJsonStore(LIVE_CLASSES_STORE_KEY, []);
 
       if (db) {
         const classesRef = collection(db, 'live_classes');
@@ -389,7 +497,9 @@ export async function DELETE(req: NextRequest) {
           snap.forEach((docSnap) => {
             batch.push(deleteDoc(doc(db, 'live_classes', docSnap.id)));
           });
-          await Promise.allSettled(batch);
+          const results = await Promise.allSettled(batch);
+          const failedDeletes = results.filter((result) => result.status === 'rejected').length;
+          if (failedDeletes) console.warn(`Failed to delete ${failedDeletes} live class Firestore records.`);
         }
       }
 
@@ -405,16 +515,29 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'معرف الحصة مطلوب للحذف.' }, { status: 400 });
     }
 
+    const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+    const liveClass = stored.find((item) => item.id === id) || memoryClasses.find((item) => item.id === id);
+    if (!liveClass) {
+      return NextResponse.json({ error: 'الحصة غير موجودة.' }, { status: 404 });
+    }
+    if (!isLiveClassManager(liveClass, caller)) {
+      return NextResponse.json({ error: 'ليس لديك صلاحية حذف هذه الحصة.' }, { status: 403 });
+    }
+
+    const saved = await writeJsonStore(LIVE_CLASSES_STORE_KEY, stored.filter((m) => m.id !== id));
+    if (!saved) {
+      return NextResponse.json({ error: 'تعذر حذف الحصة من التخزين.' }, { status: 500 });
+    }
     deletedClasses.add(id);
     const idx = memoryClasses.findIndex(m => m.id === id);
     if (idx >= 0) memoryClasses.splice(idx, 1);
 
-    const stored = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
-    await writeJsonStore(LIVE_CLASSES_STORE_KEY, stored.filter((m) => m.id !== id));
-
     if (db) {
-      deleteDoc(doc(db, 'live_classes', id)).catch(() => {});
-      setDoc(doc(db, 'live_classes', id), { isDeleted: true, status: 'deleted' }, { merge: true }).catch(() => {});
+      setDoc(
+        doc(db, 'live_classes', id),
+        { isDeleted: true, status: 'deleted', updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch((error) => console.warn('Live class Firestore deletion marker failed:', error));
     }
 
     return NextResponse.json({

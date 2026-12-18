@@ -67,12 +67,13 @@ import {
 import Link from 'next/link';
 import { storage } from '@/lib/firebase';
 import { ref as sRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { getLiveClassAuthHeaders } from '@/lib/liveClassClient';
 
 interface ChatMessage {
   id: string;
   senderId: string;
   senderName: string;
-  senderRole: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'STUDENT';
+  senderRole: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'TEACHER' | 'STUDENT';
   text: string;
   timestamp: string;
   country?: CountryCode;
@@ -81,7 +82,7 @@ interface ChatMessage {
 interface ParticipantInfo {
   identity: string;
   name: string;
-  role: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'STUDENT';
+  role: 'SUPER_ADMIN' | 'COUNTRY_SUPERVISOR' | 'TEACHER' | 'STUDENT';
   isHost: boolean;
   isAudioOn: boolean;
   isVideoOn: boolean;
@@ -163,7 +164,7 @@ function ParticipantTile({
         {participantInfo.isHost ? (
           <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-bold flex items-center gap-1">
             <Crown className="w-2.5 h-2.5" />
-            <span>المشرف</span>
+            <span>مقدم الحصة</span>
           </span>
         ) : (
           <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px]">
@@ -180,7 +181,7 @@ export default function LiveClassRoomPage() {
   const router = useRouter();
   const classId = params?.id as string;
 
-  const { user, profile, isSuperAdmin, isCountrySupervisor, userCountry } = useAuth();
+  const { user, profile, isSuperAdmin, isCountrySupervisor, isTeacher, userCountry } = useAuth();
 
   // Class & Room Data
   const [classData, setClassData] = useState<LiveClass | null>(null);
@@ -260,7 +261,8 @@ export default function LiveClassRoomPage() {
 
   const isSupervisorForThisClass =
     isSuperAdmin ||
-    (isCountrySupervisor && (userCountry === classData?.countryId || profile?.assignedCountry === classData?.countryId));
+    (isCountrySupervisor && (userCountry === classData?.countryId || profile?.assignedCountry === classData?.countryId)) ||
+    (isTeacher && user?.uid === classData?.supervisorId);
 
   // Keep stable refs up-to-date every render (used inside LiveKit connection effect to avoid re-connection)
   isSupervisorRef.current = isSupervisorForThisClass;
@@ -299,106 +301,28 @@ export default function LiveClassRoomPage() {
     if (!classId) return;
 
     const loadClass = async () => {
-      // Local cache
-      if (typeof window !== 'undefined') {
-        const cached = localStorage.getItem('alhadaf_live_classes_v3');
-        if (cached) {
-          try {
-            const list: LiveClass[] = JSON.parse(cached);
-            const found = list.find((c: LiveClass) => c.id === classId);
-            if (found) {
-              setClassData(found);
-              setLoading(false);
-            }
-          } catch {}
-        }
-      }
-
-      // API fetch
       try {
-        const res = await fetch(`/api/live-classes?id=${classId}&userId=${user?.uid || ''}&country=${userCountry || 'sa'}`);
+        const headers = await getLiveClassAuthHeaders(user);
+        const res = await fetch(`/api/live-classes?id=${classId}`, { headers });
         const data = await res.json();
-        if (data.deleted) {
-          // The class has been explicitly deleted by a supervisor!
-          setErrorMsg('قام المشرف بحذف هذه الحصة الافتراضية.');
-          if (typeof window !== 'undefined') {
-            const cached = localStorage.getItem('alhadaf_live_classes_v2');
-            if (cached) {
-              try {
-                const list = JSON.parse(cached).filter((c: any) => c.id !== classId);
-                localStorage.setItem('alhadaf_live_classes_v2', JSON.stringify(list));
-              } catch {}
-            }
-          }
-          setTimeout(() => {
-            router.push('/live-classes');
-          }, 2000);
-          return;
-        }
-
         if (data.success && Array.isArray(data.classes) && data.classes.length > 0) {
           const found = data.classes[0];
           setClassData(found);
           setErrorMsg('');
-        } else if (!classData) {
-          // Graceful auto-creation fallback for direct room join (like Zoom / Google Meet meeting links)
-          const fallbackClass: LiveClass = {
-            id: classId,
-            title: 'حصة تفاعلية مباشرة',
-            description: 'فصل افتراضي وبث مباشر عبر تقنية WebRTC',
-            countryId: userCountry || 'sa',
-            stage: 'secondary',
-            gradeNumber: 1,
-            subjectId: 'general',
-            subjectName: 'بث مباشر',
-            scheduledAt: new Date().toISOString(),
-            status: 'live',
-            roomName: `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-            supervisorId: 'supervisor',
-            supervisorName: 'المشرف المعتمد',
-            supervisorEmail: '',
-            supervisorCountry: userCountry || 'sa',
-            attendeesCount: 1,
-            attendees: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          setClassData(fallbackClass);
-          setErrorMsg('');
+        } else {
+          setClassData(null);
+          setErrorMsg(data.error || 'الحصة غير موجودة أو ليس لديك صلاحية دخولها.');
         }
-      } catch (e) {
-        if (!classData) {
-          const fallbackClass: LiveClass = {
-            id: classId,
-            title: 'حصة تفاعلية مباشرة',
-            description: 'فصل افتراضي وبث مباشر عبر تقنية WebRTC',
-            countryId: userCountry || 'sa',
-            stage: 'secondary',
-            gradeNumber: 1,
-            subjectId: 'general',
-            subjectName: 'بث مباشر',
-            scheduledAt: new Date().toISOString(),
-            status: 'live',
-            roomName: `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-            supervisorId: 'supervisor',
-            supervisorName: 'المشرف المعتمد',
-            supervisorEmail: '',
-            supervisorCountry: userCountry || 'sa',
-            attendeesCount: 1,
-            attendees: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          setClassData(fallbackClass);
-          setErrorMsg('');
-        }
+      } catch (error) {
+        setClassData(null);
+        setErrorMsg(error instanceof Error ? error.message : 'تعذر التحقق من صلاحية دخول الحصة.');
       } finally {
         setLoading(false);
       }
     };
 
     loadClass();
-  }, [classId, userCountry]);
+  }, [classId, user, router]);
 
   // Update participants list helper
   const syncParticipantsList = useCallback((room: Room) => {
@@ -437,7 +361,7 @@ export default function LiveClassRoomPage() {
     room.remoteParticipants.forEach((rp) => {
       let meta: any = {};
       try { meta = JSON.parse(rp.metadata || '{}'); } catch {}
-      const isRemoteHost = meta.role === 'SUPER_ADMIN' || meta.role === 'COUNTRY_SUPERVISOR';
+      const isRemoteHost = meta.role === 'SUPER_ADMIN' || meta.role === 'COUNTRY_SUPERVISOR' || meta.role === 'TEACHER';
       const vTrack = getParticipantVideoTrack(rp);
       list.push({
         identity: rp.identity,
@@ -453,7 +377,7 @@ export default function LiveClassRoomPage() {
     });
 
     setParticipants(list);
-  }, [isSupervisorForThisClass, isSuperAdmin, isCountrySupervisor, profile, user]);
+  }, [isSupervisorForThisClass, isSuperAdmin, isCountrySupervisor, isTeacher, profile, user]);
 
   // Keep ref synced so connection effect uses latest without re-connecting
   syncParticipantsRef.current = syncParticipantsList;
@@ -481,24 +405,16 @@ export default function LiveClassRoomPage() {
     const connectToLiveKit = async () => {
       try {
         setConnectionStatus('connecting');
-        const normalizedRoomId = classData.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const roomName = `live_class_${normalizedRoomId}`;
-        const myName = profileNameRef.current;
-        const myRole = isSupervisorRef.current ? (isSuperAdmin ? 'SUPER_ADMIN' : 'COUNTRY_SUPERVISOR') : 'STUDENT';
+        const roomName = classData.roomName;
 
         // 1. Fetch Secure LiveKit Access Token
+        const authHeaders = await getLiveClassAuthHeaders(user);
         const tokenRes = await fetch('/api/livekit/token', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            classId: classData.id,
             roomName,
-            userId: user?.uid || `user_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            userName: myName,
-            userRole: myRole,
-            userEmail: user?.email || '',
-            userCountry: userCountry || 'sa',
-            classCountry: classData.countryId || 'sa',
-            isHostRequest: isSupervisorRef.current
           })
         });
 
@@ -518,30 +434,21 @@ export default function LiveClassRoomPage() {
             syncParticipantsRef.current?.(room);
 
             // Transition class status to 'live'
-            if (classData && (classData.status || '').toLowerCase() === 'scheduled') {
+            if (isSupervisorRef.current && (classData.status || '').toLowerCase() === 'scheduled') {
               setClassData(prev => prev ? { ...prev, status: 'live' } : null);
-              if (typeof window !== 'undefined') {
-                const cached = localStorage.getItem('alhadaf_live_classes_v3');
-                if (cached) {
-                  try {
-                    const list: LiveClass[] = JSON.parse(cached);
-                    const updated = list.map(c => c.id === classData.id ? { ...c, status: 'live' as const } : c);
-                    localStorage.setItem('alhadaf_live_classes_v3', JSON.stringify(updated));
-                  } catch {}
+              void (async () => {
+                try {
+                  const headers = await getLiveClassAuthHeaders(user);
+                  const response = await fetch('/api/live-classes', {
+                    method: 'PUT',
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id: classData.id, status: 'live' }),
+                  });
+                  if (!response.ok) console.error('Could not mark live class as started.');
+                } catch (error) {
+                  console.error('Could not mark live class as started:', error);
                 }
-              }
-              fetch('/api/live-classes', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  id: classData.id,
-                  status: 'live',
-                  userId: user?.uid,
-                  role: profile?.role,
-                  userEmail: user?.email,
-                  country: userCountry
-                })
-              }).catch(() => {});
+              })();
             }
           })
           .on(RoomEvent.Reconnecting, () => {
@@ -787,7 +694,7 @@ export default function LiveClassRoomPage() {
       }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classData?.id]);
+  }, [classData?.id, user?.uid]);
 
   // Scroll chat to bottom
   useEffect(() => {
@@ -1729,7 +1636,7 @@ export default function LiveClassRoomPage() {
       id: `msg-${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       senderId: user?.uid || 'guest',
       senderName: profile?.displayName || user?.displayName || (isSupervisorForThisClass ? 'المشرف' : 'طالب'),
-      senderRole: (isSuperAdmin ? 'SUPER_ADMIN' : isCountrySupervisor ? 'COUNTRY_SUPERVISOR' : 'STUDENT'),
+      senderRole: (isSuperAdmin ? 'SUPER_ADMIN' : isCountrySupervisor ? 'COUNTRY_SUPERVISOR' : isTeacher ? 'TEACHER' : 'STUDENT'),
       text: inputText.trim(),
       timestamp: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
       country: userCountry
@@ -1779,19 +1686,15 @@ export default function LiveClassRoomPage() {
     if (isRecording) stopRecording();
 
     try {
+      const headers = await getLiveClassAuthHeaders(user);
       await fetch('/api/live-classes', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: classId,
-          status: 'ended',
-          userId: user?.uid,
-          role: profile?.role,
-          userEmail: user?.email,
-          country: userCountry
-        })
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: classId, status: 'ended' })
       });
-    } catch (e) {}
+    } catch (error) {
+      console.error('Could not end the live class:', error);
+    }
 
     router.push('/live-classes');
   };
@@ -2170,7 +2073,7 @@ export default function LiveClassRoomPage() {
                     <div className="space-y-1">
                       <h3 className="text-lg font-bold text-white">{classData.title}</h3>
                       <p className="text-xs text-slate-400">
-                        بإشراف {isSupervisorForThisClass ? 'حضرتك (مشرف الغرفة)' : `المشرف ${classData.supervisorName || 'المعتمد'}`}
+                        بإشراف {isSupervisorForThisClass ? 'حضرتك (مقدم الحصة)' : `المعلم ${classData.supervisorName || 'المعتمد'}`}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -2778,7 +2681,7 @@ export default function LiveClassRoomPage() {
               <div className="flex-1 p-4 overflow-y-auto space-y-3.5 scrollbar-thin scrollbar-thumb-slate-800">
                 {messages.map((m) => {
                   const isMe = m.senderId === user?.uid;
-                  const isHost = m.senderRole === 'SUPER_ADMIN' || m.senderRole === 'COUNTRY_SUPERVISOR';
+                  const isHost = m.senderRole === 'SUPER_ADMIN' || m.senderRole === 'COUNTRY_SUPERVISOR' || m.senderRole === 'TEACHER';
                   const isSys = m.senderId === 'system';
 
                   if (isSys) {
@@ -2868,7 +2771,7 @@ export default function LiveClassRoomPage() {
                         {p.name}
                         {p.isHost && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
-                            المشرف
+                            المعلم/المشرف
                           </span>
                         )}
                       </div>

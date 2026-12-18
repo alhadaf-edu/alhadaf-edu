@@ -10,6 +10,7 @@ export interface GenerateLiveKitTokenParams {
   userEmail?: string | null;
   userCountry: CountryCode;
   classCountry: CountryCode;
+  isClassManager?: boolean;
 }
 
 export interface LiveKitTokenResult {
@@ -29,10 +30,11 @@ export interface LiveKitTokenResult {
  * Generates an encrypted LiveKit AccessToken strictly enforcing:
  * - SUPER_ADMIN: Full Host permissions across any room
  * - COUNTRY_SUPERVISOR: Host permissions ONLY if classCountry matches supervisor country
+ * - TEACHER: Host permissions only for a class they own, verified by the token route
  * - STUDENT: Viewer / Participant only (No RoomAdmin, No delete, No mute authority over others)
  */
 export async function createLiveKitToken(params: GenerateLiveKitTokenParams): Promise<LiveKitTokenResult> {
-  const { roomName, userId, userName, userRole, userEmail, userCountry, classCountry } = params;
+  const { roomName, userId, userName, userRole, userEmail, userCountry, classCountry, isClassManager = false } = params;
 
   const apiKey = process.env.LIVEKIT_API_KEY || 'APISsmpoBACKaux';
   const apiSecret = process.env.LIVEKIT_API_SECRET || 'jFNf6fGVcw8JrMKZGGO8IYTu62SjNhNIU5e5tlqBe2PD';
@@ -66,6 +68,8 @@ export async function createLiveKitToken(params: GenerateLiveKitTokenParams): Pr
       canPublishData = true;
       isRoomAdmin = false;
     }
+  } else if (normRole === 'TEACHER' && isClassManager) {
+    isRoomAdmin = true;
   } else {
     // STUDENT: Full interactive participant (can speak, open camera, chat)
     canPublish = true;
