@@ -52,7 +52,21 @@ export async function POST(req: NextRequest) {
     if (!uid) {
       return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
     }
-    if (uid !== caller.uid || (caller.role !== 'TEACHER' && caller.profile.accountType !== 'teacher')) {
+    if (uid !== caller.uid) {
+      return NextResponse.json({ ok: false, error: 'معرّف الملف لا يطابق الحساب المسجل.' }, { status: 403 });
+    }
+    const isTeacherOnboarding =
+      String(body?.accountType || '').toLowerCase() === 'teacher' &&
+      body?.agreedToCharter === true &&
+      Array.isArray(body?.stages) && body.stages.length > 0 &&
+      Array.isArray(body?.grades) && body.grades.length > 0 &&
+      Array.isArray(body?.subjects) && body.subjects.length > 0 &&
+      Boolean(String(body?.payoutAccount || '').trim());
+    if (
+      caller.role !== 'TEACHER' &&
+      String(caller.profile.accountType || '').toLowerCase() !== 'teacher' &&
+      !isTeacherOnboarding
+    ) {
       return NextResponse.json({ ok: false, error: 'ليس لديك صلاحية تعديل ملف هذا المعلم.' }, { status: 403 });
     }
 

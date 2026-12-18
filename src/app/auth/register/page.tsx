@@ -232,6 +232,7 @@ function RegisterPageContent() {
           },
           body: JSON.stringify({
             uid: currentUser.uid,
+            accountType: 'teacher',
             displayName: name.trim(),
             photoURL: verifiedTgUser.photo_url || '',
             country,

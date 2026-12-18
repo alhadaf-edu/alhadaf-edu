@@ -452,7 +452,7 @@ export default function AdminDashboardPage() {
       const querySnapshot = await getDocs(collection(db, 'users'));
       if (!querySnapshot.empty) {
         const list: UserProfile[] = [];
-        querySnapshot.forEach(docSnap => list.push(docSnap.data() as UserProfile));
+        querySnapshot.forEach(docSnap => list.push({ ...docSnap.data(), uid: docSnap.id } as UserProfile));
         const teachersResponse = await fetch('/api/teachers?country=all', { cache: 'no-store' });
         const teachersData = await teachersResponse.json();
         const teacherUids = new Set<string>(

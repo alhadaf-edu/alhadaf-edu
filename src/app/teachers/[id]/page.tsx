@@ -30,6 +30,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   const [subjectPrices, setSubjectPrices] = useState<SubjectSessionPrice[]>([]);
   const [posts, setPosts] = useState<TeacherPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [teacherLoadError, setTeacherLoadError] = useState('');
 
   // Booking form
   const [selectedSubject, setSelectedSubject] = useState('');
@@ -54,36 +55,59 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
   const [sendingMsg, setSendingMsg] = useState(false);
 
   const loadTeacherAndBooking = useCallback(async () => {
+    setLoading(true);
+    setTeacherLoadError('');
+    setTeacher(null);
     try {
-      const [tRes, pRes, priceRes] = await Promise.all([
-        fetch(`/api/teachers?uid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
-        fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
-        fetch(`/api/subject-pricing?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
+      const teacherResponse = await fetch(`/api/teachers?uid=${encodeURIComponent(params.id)}`, {
+        cache: 'no-store',
+      });
+      const teacherData = await teacherResponse.json();
+      if (!teacherResponse.ok || !teacherData?.ok) {
+        throw new Error(teacherData?.error || 'تعذر تحميل بيانات المعلم.');
+      }
+      if (!teacherData.teacher) {
+        throw new Error('لم يتم العثور على الملف العام لهذا المعلم.');
+      }
+
+      setTeacher(teacherData.teacher);
+      if (teacherData.teacher.subjects?.length > 0) {
+        setSelectedSubject((prev) => prev || teacherData.teacher.subjects[0]);
+      }
+
+      const [postsResult, pricesResult] = await Promise.allSettled([
+        fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }).then((response) => response.json()),
+        fetch(`/api/subject-pricing?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }).then((response) => response.json()),
       ]);
-      const [tData, pData, priceData] = await Promise.all([tRes.json(), pRes.json(), priceRes.json()]);
-      if (priceData?.ok && Array.isArray(priceData.prices)) {
-        setSubjectPrices(priceData.prices);
+      if (postsResult.status === 'fulfilled' && postsResult.value?.ok && Array.isArray(postsResult.value.posts)) {
+        setPosts(postsResult.value.posts);
+      } else if (postsResult.status === 'rejected') {
+        console.error('Could not load teacher posts:', postsResult.reason);
       }
-      if (tData?.ok && tData?.teacher) {
-        setTeacher(tData.teacher);
-        if (tData.teacher.subjects?.length > 0) {
-          setSelectedSubject((prev) => prev || tData.teacher.subjects[0]);
-        }
-      }
-      if (pData?.ok && Array.isArray(pData.posts)) {
-        setPosts(pData.posts);
+      if (pricesResult.status === 'fulfilled' && pricesResult.value?.ok && Array.isArray(pricesResult.value.prices)) {
+        setSubjectPrices(pricesResult.value.prices);
+      } else if (pricesResult.status === 'rejected') {
+        console.error('Could not load teacher subject prices:', pricesResult.reason);
       }
 
       if (profile?.uid) {
-        const bRes = await fetch(`/api/bookings?studentUid=${encodeURIComponent(profile.uid)}`, {
-          cache: 'no-store',
-        });
-        const bData = await bRes.json();
-        if (bData?.ok && Array.isArray(bData.bookings)) {
-          const found = bData.bookings.find((b: BookingRequest) => b.teacherUid === params.id);
-          if (found) setMyBooking(found);
+        try {
+          const bookingResponse = await fetch(`/api/bookings?studentUid=${encodeURIComponent(profile.uid)}`, {
+            cache: 'no-store',
+          });
+          const bookingData = await bookingResponse.json();
+          if (bookingResponse.ok && bookingData?.ok && Array.isArray(bookingData.bookings)) {
+            const found = bookingData.bookings.find((booking: BookingRequest) => booking.teacherUid === params.id);
+            if (found) setMyBooking(found);
+          }
+        } catch (error) {
+          console.error('Could not load the current student booking:', error);
         }
       }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تعذر تحميل صفحة المعلم.';
+      setTeacherLoadError(message);
+      console.error('Teacher public profile load failed:', error);
     } finally {
       setLoading(false);
     }
@@ -249,7 +273,9 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     return (
       <div className="min-h-[70vh] flex items-center justify-center px-4">
         <div className="max-w-md w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
-          <h1 className="text-lg font-black text-slate-900 dark:text-white">لم يتم العثور على المعلم</h1>
+          <h1 className="text-lg font-black text-slate-900 dark:text-white">
+            {teacherLoadError || 'لم يتم العثور على المعلم'}
+          </h1>
           <Link href="/teachers" className="inline-block rounded-xl bg-[#4F5DE4] text-white px-5 py-2 text-xs font-bold">
             العودة لقائمة المعلمين
           </Link>

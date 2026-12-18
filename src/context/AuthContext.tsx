@@ -173,6 +173,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             createdAt: new Date().toISOString()
           };
         }
+        initialProfile.uid = currentUser.uid;
         if (!isAdminUser && initialProfile.accountType === 'teacher') {
           initialProfile.role = 'teacher';
         }
@@ -228,7 +229,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           getDoc(userDocRef).then(async (userSnap) => {
             const isRegisteredTeacher = await teacherRecordPromise;
             if (userSnap.exists()) {
-              const remoteProfile = userSnap.data() as UserProfile;
+              const remoteProfile = {
+                ...initialProfile,
+                ...userSnap.data(),
+                uid: currentUser.uid,
+              } as UserProfile;
               const isTeacherAccount =
                 isRegisteredTeacher ||
                 cachedProfileIsTeacher ||

@@ -38,7 +38,7 @@ function decodeFirestoreDoc(docItem: any): Record<string, any> {
     const decoded = decodeFirestoreValue(v);
     if (decoded !== undefined) obj[k] = decoded;
   }
-  if (!obj.uid && docItem?.name) {
+  if (docItem?.name) {
     const parts = String(docItem.name).split('/');
     obj.uid = parts[parts.length - 1];
   }

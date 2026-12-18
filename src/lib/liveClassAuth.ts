@@ -1,7 +1,12 @@
 import { NextRequest } from 'next/server';
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { ADMIN_EMAIL, getGoogleAccessToken, getServiceAccountCredentials } from '@/lib/firebaseAdmin';
+import {
+  ADMIN_EMAIL,
+  FIREBASE_PROJECT_ID,
+  getGoogleAccessToken,
+  getServiceAccountCredentials,
+} from '@/lib/firebaseAdmin';
 import { normalizeRole, getUserCountry } from '@/lib/rbac';
 import { readJsonStore } from '@/lib/cloudinaryStore';
 import { CountryCode, StageType, TeacherProfileData, UserProfile } from '@/types';
@@ -45,24 +50,42 @@ function decodeFirestoreDocument(document: any): Partial<UserProfile> {
   ) as Partial<UserProfile>;
 }
 
-async function getUserProfile(uid: string): Promise<Partial<UserProfile>> {
+async function getUserProfile(uid: string, idToken: string): Promise<Partial<UserProfile>> {
   const credentials = getServiceAccountCredentials();
   if (credentials) {
-    const accessToken = await getGoogleAccessToken(
-      credentials.clientEmail,
-      credentials.privateKey,
-      'https://www.googleapis.com/auth/datastore'
-    );
+    try {
+      const accessToken = await getGoogleAccessToken(
+        credentials.clientEmail,
+        credentials.privateKey,
+        'https://www.googleapis.com/auth/datastore'
+      );
+      const response = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${credentials.projectId}/databases/(default)/documents/users/${encodeURIComponent(uid)}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          cache: 'no-store',
+        }
+      );
+      if (response.ok) return decodeFirestoreDocument(await response.json());
+    } catch (error) {
+      console.warn('Admin profile lookup failed; retrying with the signed-in user token:', error);
+    }
+  }
+
+  try {
     const response = await fetch(
-      `https://firestore.googleapis.com/v1/projects/${credentials.projectId}/databases/(default)/documents/users/${encodeURIComponent(uid)}`,
+      `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(uid)}`,
       {
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
       }
     );
-    if (response.ok) {
-      return decodeFirestoreDocument(await response.json());
+    if (response.ok) return decodeFirestoreDocument(await response.json());
+    if (response.status !== 404) {
+      console.warn('Authenticated Firestore profile lookup failed:', response.status);
     }
+  } catch (error) {
+    console.warn('Authenticated Firestore profile lookup failed:', error);
   }
 
   if (db) {
@@ -105,7 +128,7 @@ export async function authenticateLiveClassRequest(
   if (!uid || account?.disabled) return null;
 
   const email = String(account.email || '').toLowerCase();
-  const profile = await getUserProfile(uid);
+  const profile = await getUserProfile(uid, idToken);
   const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true });
   const registeredTeacher = teachers.some((teacher) => teacher.uid === uid);
   const profileIsTeacher =

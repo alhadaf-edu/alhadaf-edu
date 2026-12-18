@@ -1081,7 +1081,7 @@ export default function TeacherDashboardPage() {
               </div>
               {profile?.uid && (
                 <Link
-                  href={`/teachers/${profile.uid}`}
+                  href={`/teachers/${user?.uid || profile.uid}`}
                   className="rounded-xl border border-primary-200 dark:border-primary-800 px-3.5 py-2 text-xs font-bold text-primary-600 dark:text-gold-400"
                 >
                   معاينة صفحتي العامة ←
@@ -1383,7 +1383,8 @@ export default function TeacherDashboardPage() {
                       Authorization: `Bearer ${await user.getIdToken()}`,
                     },
                     body: JSON.stringify({
-                      uid: profile.uid,
+                      uid: user.uid,
+                      accountType: 'teacher',
                       displayName: profile.displayName,
                       photoURL: teacherPhoto || profile.photoURL,
                       country: teacherCountry,
@@ -1397,6 +1398,7 @@ export default function TeacherDashboardPage() {
                       payoutMethod,
                       payoutAccount,
                       payoutHolderName,
+                      agreedToCharter: true,
                     }),
                   });
                   const d = await res.json();
