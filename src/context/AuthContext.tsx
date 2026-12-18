@@ -218,6 +218,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.warn('Teacher profile lookup failed:', error);
             return false;
           });
+        const cachedProfileIsTeacher =
+          String(initialProfile.accountType || '').toLowerCase() === 'teacher' ||
+          normalizeRole(initialProfile.role, currentUser.email) === 'TEACHER';
 
         // 2. Background Firestore sync (non-blocking)
         if (db) {
@@ -226,8 +229,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const isRegisteredTeacher = await teacherRecordPromise;
             if (userSnap.exists()) {
               const remoteProfile = userSnap.data() as UserProfile;
+              const isTeacherAccount =
+                isRegisteredTeacher ||
+                cachedProfileIsTeacher ||
+                String(remoteProfile.accountType || '').toLowerCase() === 'teacher' ||
+                normalizeRole(remoteProfile.role, remoteProfile.email || currentUser.email) === 'TEACHER';
               if (isAdminUser) remoteProfile.role = 'superadmin';
-              else if (isRegisteredTeacher || remoteProfile.accountType === 'teacher') {
+              else if (isTeacherAccount) {
                 remoteProfile.role = 'teacher';
                 remoteProfile.accountType = 'teacher';
               }
@@ -236,14 +244,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(remoteProfile));
                 upsertUserInLocalList(remoteProfile);
               } catch {}
-              if (isRegisteredTeacher || remoteProfile.accountType === 'teacher') {
+              if (isTeacherAccount) {
                 await syncProfileToFirestore(remoteProfile);
               }
             } else {
-              const profileToSync = isRegisteredTeacher || initialProfile.accountType === 'teacher'
+              const profileToSync = isRegisteredTeacher || cachedProfileIsTeacher
                 ? { ...initialProfile, role: 'teacher' as const, accountType: 'teacher' as const }
                 : initialProfile;
-              if (isRegisteredTeacher || initialProfile.accountType === 'teacher') {
+              if (isRegisteredTeacher || cachedProfileIsTeacher) {
                 setProfile(profileToSync);
                 try {
                   localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(profileToSync));

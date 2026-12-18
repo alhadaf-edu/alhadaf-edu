@@ -106,11 +106,14 @@ export async function authenticateLiveClassRequest(
 
   const email = String(account.email || '').toLowerCase();
   const profile = await getUserProfile(uid);
-  const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+  const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true });
   const registeredTeacher = teachers.some((teacher) => teacher.uid === uid);
+  const profileIsTeacher =
+    String(profile.accountType || '').toLowerCase() === 'teacher' ||
+    normalizeRole(profile.role, email) === 'TEACHER';
   const role = email === ADMIN_EMAIL
     ? 'SUPER_ADMIN'
-    : registeredTeacher
+    : registeredTeacher || profileIsTeacher
       ? 'TEACHER'
       : normalizeRole(profile.role, email);
 

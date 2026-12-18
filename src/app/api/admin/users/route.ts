@@ -136,10 +136,14 @@ export async function GET(req: NextRequest) {
       console.warn('Admin Auth users fetch warning:', err);
     }
 
-    const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+    const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true });
     const teacherUids = new Set(teachers.map((teacher) => teacher.uid));
     for (const user of Array.from(mergedMap.values())) {
-      if (teacherUids.has(user.uid) || user.accountType === 'teacher') {
+      if (
+        teacherUids.has(user.uid) ||
+        String(user.accountType || '').toLowerCase() === 'teacher' ||
+        String(user.role || '').toLowerCase() === 'teacher'
+      ) {
         user.role = 'teacher';
         user.accountType = 'teacher';
       }

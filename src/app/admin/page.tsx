@@ -460,7 +460,11 @@ export default function AdminDashboardPage() {
             ? teachersData.teachers.map((teacher: TeacherProfileData) => teacher.uid)
             : []
         );
-        const normalizedUsers = list.map((item) => teacherUids.has(item.uid) || item.accountType === 'teacher'
+        const normalizedUsers = list.map((item) => (
+          teacherUids.has(item.uid) ||
+          String(item.accountType || '').toLowerCase() === 'teacher' ||
+          String(item.role || '').toLowerCase() === 'teacher'
+        )
           ? { ...item, role: 'teacher' as const, accountType: 'teacher' as const }
           : item
         );
