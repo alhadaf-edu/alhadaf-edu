@@ -173,6 +173,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             createdAt: new Date().toISOString()
           };
         }
+        if (!isAdminUser && initialProfile.accountType === 'teacher') {
+          initialProfile.role = 'teacher';
+        }
 
         if (!isAdminUser && !initialProfile.country) {
           setNeedsCurriculumSelection(true);
@@ -205,23 +208,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           })
           .catch(() => {});
 
+        const teacherRecordPromise = fetch(
+          `/api/teachers?uid=${encodeURIComponent(currentUser.uid)}`,
+          { cache: 'no-store' }
+        )
+          .then((response) => response.json())
+          .then((data) => Boolean(data?.ok && data.teacher?.uid === currentUser.uid))
+          .catch((error) => {
+            console.warn('Teacher profile lookup failed:', error);
+            return false;
+          });
+
         // 2. Background Firestore sync (non-blocking)
         if (db) {
           const userDocRef = doc(db, 'users', currentUser.uid);
-          getDoc(userDocRef).then((userSnap) => {
+          getDoc(userDocRef).then(async (userSnap) => {
+            const isRegisteredTeacher = await teacherRecordPromise;
             if (userSnap.exists()) {
               const remoteProfile = userSnap.data() as UserProfile;
               if (isAdminUser) remoteProfile.role = 'superadmin';
+              else if (isRegisteredTeacher || remoteProfile.accountType === 'teacher') {
+                remoteProfile.role = 'teacher';
+                remoteProfile.accountType = 'teacher';
+              }
               setProfile(remoteProfile);
               try {
                 localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(remoteProfile));
                 upsertUserInLocalList(remoteProfile);
               } catch {}
+              if (isRegisteredTeacher || remoteProfile.accountType === 'teacher') {
+                await syncProfileToFirestore(remoteProfile);
+              }
             } else {
-              syncProfileToFirestore(initialProfile);
+              const profileToSync = isRegisteredTeacher || initialProfile.accountType === 'teacher'
+                ? { ...initialProfile, role: 'teacher' as const, accountType: 'teacher' as const }
+                : initialProfile;
+              if (isRegisteredTeacher || initialProfile.accountType === 'teacher') {
+                setProfile(profileToSync);
+                try {
+                  localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(profileToSync));
+                  upsertUserInLocalList(profileToSync);
+                } catch {}
+              }
+              syncProfileToFirestore(profileToSync);
             }
           }).catch((err) => {
             console.warn('Background profile sync note:', err);
+          });
+        } else {
+          teacherRecordPromise.then((isRegisteredTeacher) => {
+            if (!isRegisteredTeacher) return;
+            setProfile((currentProfile) => {
+              if (!currentProfile || currentProfile.uid !== currentUser.uid) return currentProfile;
+              const teacherProfile = { ...currentProfile, role: 'teacher' as const, accountType: 'teacher' as const };
+              try {
+                localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(teacherProfile));
+                upsertUserInLocalList(teacherProfile);
+              } catch {}
+              return teacherProfile;
+            });
           });
         }
       } else {

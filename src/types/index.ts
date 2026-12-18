@@ -331,6 +331,7 @@ export interface TeacherProfileData {
 
 export interface SubjectSessionPrice {
   subject: string;
+  teacherUid?: string;
   priceSAR: number;
   priceEGP: number;
   teacherPayoutSAR: number;

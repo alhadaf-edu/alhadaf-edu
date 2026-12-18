@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
 import { ADMIN_EMAIL } from '@/lib/firebaseAdmin';
+import { authenticateLiveClassRequest } from '@/lib/liveClassAuth';
+import { normalizeSubjectName } from '@/lib/subjectPricing';
 import { TeacherProfileData } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -14,15 +16,24 @@ export async function GET(req: NextRequest) {
     const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
 
     if (uid) {
-      const teacher = teachers.find((t) => t.uid === uid) || null;
+      const teacher = teachers
+        .filter((item) => item.uid === uid)
+        .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0] || null;
       return NextResponse.json({ ok: true, teacher });
     }
 
     const filtered = country && country !== 'all' && country !== 'general'
       ? teachers.filter((t) => t.country === country)
       : teachers;
+    const latestByUid = new Map<string, TeacherProfileData>();
+    for (const teacher of filtered) {
+      const current = latestByUid.get(teacher.uid);
+      if (!current || String(teacher.updatedAt || '') > String(current.updatedAt || '')) {
+        latestByUid.set(teacher.uid, teacher);
+      }
+    }
 
-    return NextResponse.json({ ok: true, teachers: filtered });
+    return NextResponse.json({ ok: true, teachers: Array.from(latestByUid.values()) });
   } catch {
     return NextResponse.json({ ok: false, teachers: [] });
   }
@@ -30,52 +41,65 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller) {
+      return NextResponse.json({ ok: false, error: 'يجب تسجيل الدخول لحفظ ملف المعلم.' }, { status: 401 });
+    }
+
     const body = await req.json();
     const uid = String(body?.uid || '').trim();
     if (!uid) {
       return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
     }
+    if (uid !== caller.uid || (caller.role !== 'TEACHER' && caller.profile.accountType !== 'teacher')) {
+      return NextResponse.json({ ok: false, error: 'ليس لديك صلاحية تعديل ملف هذا المعلم.' }, { status: 403 });
+    }
 
     const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, []);
     const idx = existing.findIndex((t) => t.uid === uid);
+    const current = idx >= 0 ? existing[idx] : undefined;
+    const subjects: string[] = Array.isArray(body?.subjects)
+      ? Array.from(new Map<string, string>(
+          body.subjects
+            .filter((subject: unknown): subject is string => typeof subject === 'string')
+            .map((subject: string) => subject.trim())
+            .filter(Boolean)
+            .map((subject: string): [string, string] => [normalizeSubjectName(subject), subject])
+        ).values())
+      : current?.subjects || [];
 
     const profileData: TeacherProfileData = {
+      ...current,
       uid,
-      displayName: String(body?.displayName || 'معلم').trim(),
-      photoURL: body?.photoURL || existing[idx]?.photoURL || undefined,
-      country: body?.country || 'sa',
-      bio: String(body?.bio || '').trim(),
-      stages: Array.isArray(body?.stages) ? body.stages : existing[idx]?.stages || [],
-      grades: Array.isArray(body?.grades) ? body.grades : existing[idx]?.grades || [],
-      subjects: Array.isArray(body?.subjects) ? body.subjects : [],
-      experienceYears: Number(body?.experienceYears) || 1,
-      sessionPriceSAR: Number(body?.sessionPriceSAR) || existing[idx]?.sessionPriceSAR || 50,
-      sessionPriceEGP: Number(body?.sessionPriceEGP) || existing[idx]?.sessionPriceEGP || 150,
+      displayName: String(body?.displayName || current?.displayName || caller.displayName).trim(),
+      photoURL: body?.photoURL || current?.photoURL || undefined,
+      country: current?.country || caller.country,
+      bio: body?.bio !== undefined ? String(body.bio).trim() : current?.bio || '',
+      stages: Array.isArray(body?.stages) ? body.stages : current?.stages || [],
+      grades: Array.isArray(body?.grades) ? body.grades : current?.grades || [],
+      subjects,
+      experienceYears: Number.isFinite(Number(body?.experienceYears))
+        ? Number(body.experienceYears)
+        : current?.experienceYears || 1,
+      sessionPriceSAR: current?.sessionPriceSAR || 50,
+      sessionPriceEGP: current?.sessionPriceEGP || 150,
       teacherPayoutSAR:
-        body?.teacherPayoutSAR !== undefined
-          ? Number(body.teacherPayoutSAR)
-          : existing[idx]?.teacherPayoutSAR ?? (Number(body?.sessionPriceSAR) || existing[idx]?.sessionPriceSAR || 50),
+        current?.teacherPayoutSAR ?? current?.sessionPriceSAR ?? 50,
       teacherPayoutEGP:
-        body?.teacherPayoutEGP !== undefined
-          ? Number(body.teacherPayoutEGP)
-          : existing[idx]?.teacherPayoutEGP ?? (Number(body?.sessionPriceEGP) || existing[idx]?.sessionPriceEGP || 150),
-      demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : existing[idx]?.demoVideos || [],
-      telegramId: body?.telegramId ? Number(body.telegramId) : existing[idx]?.telegramId,
-      payoutMethod: body?.payoutMethod || existing[idx]?.payoutMethod,
-      payoutAccount: body?.payoutAccount !== undefined ? String(body.payoutAccount).trim() : existing[idx]?.payoutAccount,
-      payoutHolderName: body?.payoutHolderName !== undefined ? String(body.payoutHolderName).trim() : existing[idx]?.payoutHolderName,
-      agreedToCharter: body?.agreedToCharter !== undefined ? Boolean(body.agreedToCharter) : existing[idx]?.agreedToCharter,
-      agreedToCharterAt: body?.agreedToCharterAt || existing[idx]?.agreedToCharterAt,
+        current?.teacherPayoutEGP ?? current?.sessionPriceEGP ?? 150,
+      demoVideos: Array.isArray(body?.demoVideos) ? body.demoVideos : current?.demoVideos || [],
+      telegramId: body?.telegramId ? Number(body.telegramId) : current?.telegramId,
+      payoutMethod: body?.payoutMethod || current?.payoutMethod,
+      payoutAccount: body?.payoutAccount !== undefined ? String(body.payoutAccount).trim() : current?.payoutAccount,
+      payoutHolderName: body?.payoutHolderName !== undefined ? String(body.payoutHolderName).trim() : current?.payoutHolderName,
+      agreedToCharter: body?.agreedToCharter !== undefined ? Boolean(body.agreedToCharter) : current?.agreedToCharter,
+      agreedToCharterAt: body?.agreedToCharterAt || current?.agreedToCharterAt,
       updatedAt: new Date().toISOString(),
     };
 
-    if (idx >= 0) {
-      existing[idx] = profileData;
-    } else {
-      existing.unshift(profileData);
-    }
+    const updatedTeachers = [profileData, ...existing.filter((teacher) => teacher.uid !== uid)];
 
-    const saved = await writeJsonStore(TEACHERS_KEY, existing);
+    const saved = await writeJsonStore(TEACHERS_KEY, updatedTeachers);
     if (!saved) {
       return NextResponse.json({ ok: false, error: 'تعذر حفظ ملف المعلم.' }, { status: 500 });
     }

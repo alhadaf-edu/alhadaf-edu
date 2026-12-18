@@ -1313,7 +1313,7 @@ export default function TeacherDashboardPage() {
               type="button"
               disabled={savingProfile}
               onClick={async () => {
-                if (!profile) return;
+                if (!profile || !user) return;
                 setSavingProfile(true);
                 try {
                   const subjects = subjectsText
@@ -1322,7 +1322,10 @@ export default function TeacherDashboardPage() {
                     .filter(Boolean);
                   const res = await fetch('/api/teachers', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${await user.getIdToken()}`,
+                    },
                     body: JSON.stringify({
                       uid: profile.uid,
                       displayName: profile.displayName,
@@ -1341,7 +1344,20 @@ export default function TeacherDashboardPage() {
                     }),
                   });
                   const d = await res.json();
-                  if (d?.ok) showNotice('تم حفظ ملفك الشخصي ونشره للطلاب بنجاح!');
+                  if (!res.ok || !d?.ok) {
+                    throw new Error(d?.error || 'تعذر حفظ ملفك الشخصي.');
+                  }
+                  await updateUserProfile({ role: 'teacher', accountType: 'teacher' });
+                  if (d.teacher) {
+                    setBio(d.teacher.bio || '');
+                    setSubjectsText((d.teacher.subjects || []).join('، '));
+                    setTeacherStages(d.teacher.stages || []);
+                    setTeacherGrades(d.teacher.grades || []);
+                    setDemoVideos(d.teacher.demoVideos || []);
+                  }
+                  showNotice('تم حفظ ملفك الشخصي وتحديثه للطلاب بنجاح!');
+                } catch (error) {
+                  showNotice(error instanceof Error ? error.message : 'تعذر حفظ ملفك الشخصي.');
                 } finally {
                   setSavingProfile(false);
                 }

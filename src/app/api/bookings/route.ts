@@ -64,7 +64,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'المعلم غير موجود أو لم يعد متاحاً.' }, { status: 404 });
     }
 
-    const subjectPrice = buildSubjectPrices(teachers, configuredPrices).find(
+    if (!teacher.subjects.some((teacherSubject) => normalizeSubjectName(teacherSubject) === normalizeSubjectName(subject))) {
+      return NextResponse.json(
+        { ok: false, error: 'المادة المحددة غير مسجلة لدى هذا المعلم.' },
+        { status: 400 }
+      );
+    }
+
+    const subjectPrice = buildSubjectPrices(teachers, configuredPrices, teacherUid).find(
       (price) => normalizeSubjectName(price.subject) === normalizeSubjectName(subject)
     );
     if (!subjectPrice) {

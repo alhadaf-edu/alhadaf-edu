@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
+import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
 import { BookingRequest, DirectMessage, SubjectSessionPrice, TeacherPost, TeacherProfileData } from '@/types';
+import { normalizeSubjectName } from '@/lib/subjectPricing';
 import {
   Award,
   BookOpenCheck,
@@ -24,7 +25,7 @@ import {
 } from 'lucide-react';
 
 export default function TeacherProfilePage({ params }: { params: { id: string } }) {
-  const { user, profile, isAdmin, hasActiveSub } = useAuth();
+  const { user, profile, isAdmin, isTeacher, hasActiveSub } = useAuth();
   const [teacher, setTeacher] = useState<TeacherProfileData | null>(null);
   const [subjectPrices, setSubjectPrices] = useState<SubjectSessionPrice[]>([]);
   const [posts, setPosts] = useState<TeacherPost[]>([]);
@@ -57,7 +58,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
       const [tRes, pRes, priceRes] = await Promise.all([
         fetch(`/api/teachers?uid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
         fetch(`/api/teacher-posts?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
-        fetch('/api/subject-pricing', { cache: 'no-store' }),
+        fetch(`/api/subject-pricing?teacherUid=${encodeURIComponent(params.id)}`, { cache: 'no-store' }),
       ]);
       const [tData, pData, priceData] = await Promise.all([tRes.json(), pRes.json(), priceRes.json()]);
       if (priceData?.ok && Array.isArray(priceData.prices)) {
@@ -121,23 +122,17 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     return () => window.clearInterval(intervalId);
   }, [profile?.uid, myBooking?.id, myBooking?.status]);
 
-  const studentSubjects = profile?.country
-    ? getSubjectsForCountry(profile.country, profile.stage, profile.gradeNumber).map((s) => s.name)
-    : [];
-  const bookingSubjectOptions = Array.from(
-    new Set([...studentSubjects, ...(teacher?.subjects || [])])
-  );
-  const finalSubjectOptions =
-    bookingSubjectOptions.length > 0 ? bookingSubjectOptions : ['شرح المنهج الكامل'];
+  const finalSubjectOptions = teacher?.subjects || [];
   const selectedSubjectPrice = subjectPrices.find(
-    (price) => price.subject.trim().replace(/\s+/g, ' ') === selectedSubject.trim().replace(/\s+/g, ' ')
+    (price) => normalizeSubjectName(price.subject) === normalizeSubjectName(selectedSubject)
   );
 
   useEffect(() => {
-    if (finalSubjectOptions.length > 0 && (!selectedSubject || !finalSubjectOptions.includes(selectedSubject))) {
-      setSelectedSubject(finalSubjectOptions[0]);
+    const subjects = teacher?.subjects || [];
+    if (subjects.length > 0 && (!selectedSubject || !subjects.includes(selectedSubject))) {
+      setSelectedSubject(subjects[0]);
     }
-  }, [profile?.country, profile?.stage, profile?.gradeNumber, teacher?.uid]);
+  }, [teacher?.uid, teacher?.subjects, selectedSubject]);
 
   useEffect(() => {
     if (!myBooking || myBooking.status !== 'active_paid') return;
@@ -552,6 +547,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
           </div>
 
           {/* Right Sidebar: Session Price & Booking Card */}
+          {!isTeacher && (
           <div className="lg:col-span-5 space-y-6 lg:sticky lg:top-24">
             <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -707,8 +703,10 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                       value={selectedSubject}
                       onChange={(e) => setSelectedSubject(e.target.value)}
                       required
+                      disabled={finalSubjectOptions.length === 0}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs font-bold text-slate-900 dark:text-white"
                     >
+                      {finalSubjectOptions.length === 0 && <option value="">لا توجد مواد مسجلة لدى المعلم</option>}
                       {finalSubjectOptions.map((sub, i) => (
                         <option key={i} value={sub}>{sub}</option>
                       ))}
@@ -760,6 +758,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
               )}
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>

@@ -222,27 +222,33 @@ function RegisterPageContent() {
       });
 
       if (accountType === 'teacher') {
-        const uid = auth?.currentUser?.uid;
-        if (uid) {
-          await fetch('/api/teachers', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid,
-              displayName: name.trim(),
-              photoURL: verifiedTgUser.photo_url || '',
-              country,
-              stages: teacherStages,
-              grades: teacherGrades,
-              subjects: teacherSubjects,
-              telegramId: verifiedTgUser.id,
-              payoutMethod,
-              payoutAccount: payoutAccount.trim(),
-              payoutHolderName: payoutHolderName.trim() || name.trim(),
-              agreedToCharter: true,
-              agreedToCharterAt: new Date().toISOString(),
-            }),
-          }).catch(() => {});
+        const currentUser = auth?.currentUser;
+        if (!currentUser) throw new Error('تم إنشاء الحساب لكن تعذر التحقق منه لحفظ ملف المعلم. سجّل الدخول ثم أعد المحاولة.');
+        const response = await fetch('/api/teachers', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${await currentUser.getIdToken()}`,
+          },
+          body: JSON.stringify({
+            uid: currentUser.uid,
+            displayName: name.trim(),
+            photoURL: verifiedTgUser.photo_url || '',
+            country,
+            stages: teacherStages,
+            grades: teacherGrades,
+            subjects: teacherSubjects,
+            telegramId: verifiedTgUser.id,
+            payoutMethod,
+            payoutAccount: payoutAccount.trim(),
+            payoutHolderName: payoutHolderName.trim() || name.trim(),
+            agreedToCharter: true,
+            agreedToCharterAt: new Date().toISOString(),
+          }),
+        });
+        const teacherResult = await response.json();
+        if (!response.ok || !teacherResult?.ok) {
+          throw new Error(teacherResult?.error || 'تعذر حفظ ملف المعلم بعد إنشاء الحساب.');
         }
       }
 

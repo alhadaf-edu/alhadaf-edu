@@ -4,7 +4,8 @@ import {
   getServiceAccountCredentials,
   getGoogleAccessToken,
 } from '@/lib/firebaseAdmin';
-import { UserProfile } from '@/types';
+import { readJsonStore } from '@/lib/cloudinaryStore';
+import { TeacherProfileData, UserProfile } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -133,6 +134,15 @@ export async function GET(req: NextRequest) {
       }
     } catch (err) {
       console.warn('Admin Auth users fetch warning:', err);
+    }
+
+    const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', []);
+    const teacherUids = new Set(teachers.map((teacher) => teacher.uid));
+    for (const user of Array.from(mergedMap.values())) {
+      if (teacherUids.has(user.uid) || user.accountType === 'teacher') {
+        user.role = 'teacher';
+        user.accountType = 'teacher';
+      }
     }
 
     const users = Array.from(mergedMap.values()).sort((a, b) =>

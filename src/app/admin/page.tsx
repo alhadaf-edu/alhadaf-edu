@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useLessons } from '@/context/LessonsContext';
 import { STAGES, SUBJECTS, ARAB_COUNTRIES, getStagesForCountry, getSubjectsForCountry } from '@/lib/curriculumData';
-import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId, SubjectSessionPrice } from '@/types';
+import { Lesson, Quiz, Question, StageType, CountryCode, UserProfile, UserRole, UserStatus, ActivationCode, SubscriptionPlanId, SubjectSessionPrice, TeacherProfileData } from '@/types';
 import { SUBSCRIPTION_PLANS, SubscriptionPlan, generateActivationCodeString, getPlanById } from '@/lib/subscriptions';
 import { extractYouTubeId } from '@/lib/youtube';
 import { uploadToCloudinary } from '@/lib/cloudinary';
@@ -121,6 +121,8 @@ export default function AdminDashboardPage() {
   const [subjectPricesLoading, setSubjectPricesLoading] = useState(false);
   const [subjectPricesSaving, setSubjectPricesSaving] = useState(false);
   const [subjectPricesMessage, setSubjectPricesMessage] = useState('');
+  const [pricingTeachers, setPricingTeachers] = useState<TeacherProfileData[]>([]);
+  const [selectedPricingTeacherUid, setSelectedPricingTeacherUid] = useState('');
 
   const fetchTeacherPayouts = useCallback(async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -191,13 +193,28 @@ export default function AdminDashboardPage() {
     } catch {}
   }, []);
 
-  const fetchSubjectPrices = useCallback(async () => {
+  const fetchSubjectPrices = useCallback(async (requestedTeacherUid?: string) => {
     const callerEmail = user?.email || profile?.email || '';
     if (!callerEmail) return;
     setSubjectPricesLoading(true);
     try {
+      const teachersResponse = await fetch('/api/teachers?country=all', { cache: 'no-store' });
+      const teachersData = await teachersResponse.json();
+      if (!teachersResponse.ok || !teachersData?.ok || !Array.isArray(teachersData.teachers)) {
+        throw new Error(teachersData?.error || 'تعذر تحميل قائمة المعلمين.');
+      }
+      const teachers = teachersData.teachers as TeacherProfileData[];
+      setPricingTeachers(teachers);
+      const teacherUid = requestedTeacherUid || selectedPricingTeacherUid || teachers[0]?.uid || '';
+      if (!teacherUid) {
+        setSelectedPricingTeacherUid('');
+        setSubjectPrices([]);
+        setSubjectPricesMessage('لا يوجد معلمون مسجلون لتخصيص أسعار المواد لهم.');
+        return;
+      }
+      setSelectedPricingTeacherUid(teacherUid);
       const res = await fetch(
-        `/api/admin/subject-pricing?adminEmail=${encodeURIComponent(callerEmail)}`,
+        `/api/admin/subject-pricing?adminEmail=${encodeURIComponent(callerEmail)}&teacherUid=${encodeURIComponent(teacherUid)}`,
         { cache: 'no-store' }
       );
       const data = await res.json();
@@ -212,18 +229,22 @@ export default function AdminDashboardPage() {
     } finally {
       setSubjectPricesLoading(false);
     }
-  }, [user?.email, profile?.email]);
+  }, [user?.email, profile?.email, selectedPricingTeacherUid]);
 
   const saveSubjectPrices = async () => {
     const adminEmail = user?.email || profile?.email || '';
-    if (!adminEmail) return;
+    if (!adminEmail || !selectedPricingTeacherUid) return;
     setSubjectPricesSaving(true);
     setSubjectPricesMessage('');
     try {
       const res = await fetch('/api/admin/subject-pricing', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminEmail, prices: subjectPrices }),
+        body: JSON.stringify({
+          adminEmail,
+          teacherUid: selectedPricingTeacherUid,
+          prices: subjectPrices,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data?.ok) {
@@ -231,7 +252,7 @@ export default function AdminDashboardPage() {
         return;
       }
       setSubjectPrices(data.prices);
-      setSubjectPricesMessage('تم حفظ أسعار المواد ومستحقات المعلمين بنجاح.');
+      setSubjectPricesMessage('تم حفظ أسعار المواد ومستحقات هذا المعلم بنجاح.');
     } catch {
       setSubjectPricesMessage('تعذر الاتصال بالخادم أثناء حفظ الأسعار.');
     } finally {
@@ -432,8 +453,19 @@ export default function AdminDashboardPage() {
       if (!querySnapshot.empty) {
         const list: UserProfile[] = [];
         querySnapshot.forEach(docSnap => list.push(docSnap.data() as UserProfile));
-        setAllUsers(list);
-        try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(list)); } catch {}
+        const teachersResponse = await fetch('/api/teachers?country=all', { cache: 'no-store' });
+        const teachersData = await teachersResponse.json();
+        const teacherUids = new Set<string>(
+          teachersResponse.ok && teachersData?.ok && Array.isArray(teachersData.teachers)
+            ? teachersData.teachers.map((teacher: TeacherProfileData) => teacher.uid)
+            : []
+        );
+        const normalizedUsers = list.map((item) => teacherUids.has(item.uid) || item.accountType === 'teacher'
+          ? { ...item, role: 'teacher' as const, accountType: 'teacher' as const }
+          : item
+        );
+        setAllUsers(normalizedUsers);
+        try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(normalizedUsers)); } catch {}
       }
     } catch (err) {
       console.warn('Firestore fetch users notice:', err);
@@ -1280,13 +1312,30 @@ export default function AdminDashboardPage() {
                     تسعير الحصص حسب المادة
                   </h2>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    حدد السعر الذي يظهر للطالب ومستحق المعلم لكل مادة. تُحفظ الأسعار في طلب الحجز ولا تتغير إذا عُدّلت لاحقًا.
+                    اختر المعلم لتظهر مواده المسجلة فقط، ثم حدد سعر الطالب ومستحق المعلم لكل مادة. تُحفظ الأسعار مع طلب الحجز ولا تتغير إذا عُدّلت لاحقًا.
                   </p>
+                  <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
+                    المعلم:
+                    <select
+                      value={selectedPricingTeacherUid}
+                      onChange={(event) => {
+                        setSelectedPricingTeacherUid(event.target.value);
+                        void fetchSubjectPrices(event.target.value);
+                      }}
+                      disabled={subjectPricesLoading || pricingTeachers.length === 0}
+                      className="min-w-60 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
+                    >
+                      {pricingTeachers.length === 0 && <option value="">لا يوجد معلمون مسجلون</option>}
+                      {pricingTeachers.map((teacher) => (
+                        <option key={teacher.uid} value={teacher.uid}>{teacher.displayName}</option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
                 <button
                   type="button"
                   onClick={saveSubjectPrices}
-                  disabled={subjectPricesSaving || subjectPricesLoading || subjectPrices.length === 0}
+                  disabled={subjectPricesSaving || subjectPricesLoading || !selectedPricingTeacherUid || subjectPrices.length === 0}
                   className="rounded-xl bg-primary-600 px-5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
                 >
                   {subjectPricesSaving ? 'جارٍ حفظ الأسعار...' : 'حفظ أسعار المواد'}
@@ -1312,7 +1361,13 @@ export default function AdminDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {subjectPrices.map((price, index) => (
+                      {subjectPrices.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="px-4 py-8 text-center text-slate-500">
+                            اختر معلمًا لديه مواد مسجلة لتعديل أسعارها.
+                          </td>
+                        </tr>
+                      ) : subjectPrices.map((price, index) => (
                         <tr key={price.subject}>
                           <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
                             {price.subject}
