@@ -89,6 +89,9 @@ export default function LiveClassesPage() {
   const [formScheduledDate, setFormScheduledDate] = useState('');
   const [formScheduledTime, setFormScheduledTime] = useState('');
   const [audienceMode, setAudienceMode] = useState<'all_students' | 'teacher_students' | 'selected_students'>('all_students');
+  const [studentAccessMode, setStudentAccessMode] = useState<'account' | 'guest'>('account');
+  const [guestInviteUrl, setGuestInviteUrl] = useState('');
+  const [guestInviteLinks, setGuestInviteLinks] = useState<Record<string, string>>({});
   const [eligibleStudents, setEligibleStudents] = useState<LiveClassStudentRecipient[]>([]);
   const [selectedRecipientIds, setSelectedRecipientIds] = useState<string[]>([]);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -166,7 +169,7 @@ export default function LiveClassesPage() {
 
   useEffect(() => {
     setModalError('');
-    if (!isModalOpen || audienceMode === 'all_students' || !formSubjectName || !user) {
+    if (!isModalOpen || studentAccessMode !== 'account' || audienceMode === 'all_students' || !formSubjectName || !user) {
       setEligibleStudents([]);
       setSelectedRecipientIds([]);
       setRosterLoading(false);
@@ -196,12 +199,21 @@ export default function LiveClassesPage() {
     };
     loadRoster();
     return () => { active = false; };
-  }, [isModalOpen, audienceMode, formSubjectName, user]);
+  }, [isModalOpen, studentAccessMode, audienceMode, formSubjectName, user]);
 
   // Handle Copy Link
   const handleCopyLink = (classId: string) => {
-    const url = `${window.location.origin}/live-classes/${classId}`;
-    navigator.clipboard.writeText(url);
+    const liveClass = classes.find((item) => item.id === classId);
+    const url = liveClass?.studentAccessMode === 'guest'
+      ? guestInviteLinks[classId]
+      : `${window.location.origin}/live-classes/${classId}`;
+    if (!url) {
+      showToast('رابط الضيوف الخاص غير متاح بعد إعادة تحميل الصفحة؛ أنشئ الحصة مجددًا للحصول على رابط جديد.');
+      return;
+    }
+    void navigator.clipboard.writeText(url).catch(() => {
+      showToast('تعذر نسخ الرابط تلقائيًا.');
+    });
     setCopiedId(classId);
     showToast('✅ تم نسخ رابط الحصة المباشرة بنجاح!');
     setTimeout(() => setCopiedId(null), 2500);
@@ -279,7 +291,7 @@ export default function LiveClassesPage() {
       setModalError('يرجى اختيار المادة الدراسية');
       return;
     }
-    if (audienceMode === 'selected_students' && selectedRecipientIds.length === 0) {
+    if (studentAccessMode === 'account' && audienceMode === 'selected_students' && selectedRecipientIds.length === 0) {
       setModalError('يرجى اختيار طالب واحد على الأقل');
       return;
     }
@@ -301,8 +313,9 @@ export default function LiveClassesPage() {
           unitTitle: formUnitTitle.trim(),
           scheduledAt: new Date(`${formScheduledDate}T${formScheduledTime}`).toISOString(),
           audienceMode,
+          studentAccessMode,
           recipientStudentIds: selectedRecipientIds,
-          notifyStudents: true,
+          notifyStudents: studentAccessMode === 'account',
         }),
       });
       const data = await response.json();
@@ -318,10 +331,17 @@ export default function LiveClassesPage() {
       setFormScheduledDate('');
       setFormScheduledTime('');
       setAudienceMode('all_students');
+      setStudentAccessMode('account');
       setSelectedRecipientIds([]);
-      showToast(data.notificationError
-        ? `تم حفظ الحصة. ${data.notificationError}`
-        : `تمت جدولة الحصة وإرسال الرابط إلى ${data.notifiedCount} طالب.`);
+      if (data.guestInviteUrl) {
+        setGuestInviteLinks((current) => ({ ...current, [data.liveClass.id]: data.guestInviteUrl }));
+        setGuestInviteUrl(data.guestInviteUrl);
+        showToast('تم إنشاء رابط الضيوف. شاركه مع المدعوين ووافق على طلباتهم من داخل الحصة.');
+      } else {
+        showToast(data.notificationError
+          ? `تم حفظ الحصة. ${data.notificationError}`
+          : `تمت جدولة الحصة وإرسال الرابط إلى ${data.notifiedCount} طالب.`);
+      }
     } catch (error) {
       setModalError(error instanceof Error ? error.message : 'تعذر جدولة الحصة.');
     } finally {
@@ -387,6 +407,45 @@ export default function LiveClassesPage() {
         <div className="fixed bottom-6 left-6 z-50 bg-emerald-600 text-white font-bold text-xs sm:text-sm py-3 px-5 rounded-2xl shadow-2xl flex items-center gap-2 animate-fade-in border border-emerald-400/30">
           <Sparkles className="w-4 h-4 text-amber-300" />
           <span>{toastMessage}</span>
+        </div>
+      )}
+      {guestInviteUrl && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4" dir="rtl">
+          <div className="w-full max-w-xl space-y-4 rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-white">رابط دخول الضيوف</h3>
+            <p className="text-sm text-slate-300">
+              هذا رابط خاص بالحصة؛ شاركه مع المدعوين فقط. سيبقون في الانتظار حتى توافق عليهم من غرفة الحصة.
+            </p>
+            <input
+              readOnly
+              value={guestInviteUrl}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-left text-xs text-emerald-200"
+              dir="ltr"
+            />
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(guestInviteUrl);
+                    showToast('تم نسخ رابط الضيوف.');
+                  } catch {
+                    showToast('تعذر النسخ تلقائيًا؛ انسخ الرابط من الحقل.');
+                  }
+                }}
+                className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white"
+              >
+                نسخ الرابط
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuestInviteUrl('')}
+                className="rounded-xl bg-slate-800 px-4 py-2 font-semibold text-slate-200"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -970,7 +1029,33 @@ export default function LiveClassesPage() {
                 </div>
               </div>
 
-              {/* Class Audience */}
+              <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                <label className="block text-xs font-semibold text-slate-200">طريقة دخول الطلاب:</label>
+                <div className="space-y-2 text-sm text-slate-300">
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="studentAccessMode"
+                      checked={studentAccessMode === 'account'}
+                      onChange={() => setStudentAccessMode('account')}
+                      className="mt-1 accent-emerald-500"
+                    />
+                    <span>دخول بحساب الطالب (السلوك المعتاد)</span>
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="studentAccessMode"
+                      checked={studentAccessMode === 'guest'}
+                      onChange={() => setStudentAccessMode('guest')}
+                      className="mt-1 accent-emerald-500"
+                    />
+                    <span>دخول ضيف عبر رابط خاص، مع انتظار موافقتي قبل الانضمام</span>
+                  </label>
+                </div>
+              </div>
+
+              {studentAccessMode === 'account' && (
               <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-200 mb-2">من يمكنه دخول الحصة؟</label>
@@ -1056,6 +1141,7 @@ export default function LiveClassesPage() {
                   </div>
                 )}
               </div>
+              )}
 
               {/* Date & Time */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

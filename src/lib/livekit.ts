@@ -11,6 +11,7 @@ export interface GenerateLiveKitTokenParams {
   userCountry: CountryCode;
   classCountry: CountryCode;
   isClassManager?: boolean;
+  ttlSeconds?: number;
 }
 
 export interface LiveKitTokenResult {
@@ -34,11 +35,14 @@ export interface LiveKitTokenResult {
  * - STUDENT: Viewer / Participant only (No RoomAdmin, No delete, No mute authority over others)
  */
 export async function createLiveKitToken(params: GenerateLiveKitTokenParams): Promise<LiveKitTokenResult> {
-  const { roomName, userId, userName, userRole, userEmail, userCountry, classCountry, isClassManager = false } = params;
+  const { roomName, userId, userName, userRole, userEmail, userCountry, classCountry, isClassManager = false, ttlSeconds } = params;
 
-  const apiKey = process.env.LIVEKIT_API_KEY || 'APISsmpoBACKaux';
-  const apiSecret = process.env.LIVEKIT_API_SECRET || 'jFNf6fGVcw8JrMKZGGO8IYTu62SjNhNIU5e5tlqBe2PD';
-  const livekitUrl = process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || 'wss://alhadaf-edu-m3a2lksh.livekit.cloud';
+  const apiKey = process.env.LIVEKIT_API_KEY;
+  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  const livekitUrl = process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL;
+  if (!apiKey || !apiSecret || !livekitUrl) {
+    throw new Error('إعدادات LiveKit غير مكتملة على الخادم.');
+  }
 
   const normRole = normalizeRole(userRole, userEmail);
 
@@ -88,6 +92,7 @@ export async function createLiveKitToken(params: GenerateLiveKitTokenParams): Pr
       classCountry: classCountry,
       email: userEmail || ''
     }),
+    ...(ttlSeconds ? { ttl: ttlSeconds } : {}),
   });
 
   at.addGrant({

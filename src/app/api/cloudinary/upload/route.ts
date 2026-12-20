@@ -11,9 +11,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
-    const cloudName  = process.env.CLOUDINARY_CLOUD_NAME  || 'qbavq5bs';
-    const apiKey     = process.env.CLOUDINARY_API_KEY     || '557177435223116';
-    const apiSecret  = process.env.CLOUDINARY_API_SECRET  || 'm-UtPrsuMIFT2-ae4VY1u4EvP6I';
+    const cloudName  = process.env.CLOUDINARY_CLOUD_NAME;
+    const apiKey     = process.env.CLOUDINARY_API_KEY;
+    const apiSecret  = process.env.CLOUDINARY_API_SECRET;
+    if (!cloudName || !apiKey || !apiSecret) {
+      return NextResponse.json({ error: 'إعدادات Cloudinary غير مكتملة على الخادم.' }, { status: 503 });
+    }
 
     const timestamp   = Math.floor(Date.now() / 1000);
     const strToSign   = `folder=${folder}&timestamp=${timestamp}${apiSecret}`;

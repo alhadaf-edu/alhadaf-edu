@@ -42,6 +42,12 @@ export async function POST(req: NextRequest) {
     }
 
     const isClassManager = isLiveClassManager(liveClass, caller);
+    if (liveClass.studentAccessMode === 'guest' && caller.role === 'STUDENT') {
+      return NextResponse.json(
+        { error: 'تتطلب هذه الحصة رابط ضيف وموافقة المعلم قبل الدخول.' },
+        { status: 403 }
+      );
+    }
     if (body.roomName !== liveClass.roomName) {
       return NextResponse.json({ error: 'اسم غرفة الحصة غير صالح.' }, { status: 400 });
     }

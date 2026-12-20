@@ -230,6 +230,7 @@ export interface ActivationCode {
 }
 
 export type LiveClassStatus = 'scheduled' | 'live' | 'ended' | 'cancelled' | 'SCHEDULED' | 'LIVE' | 'ENDED' | 'CANCELLED';
+export type LiveClassStudentAccessMode = 'account' | 'guest';
 
 export interface LiveClassAttendee {
   id?: string;
@@ -268,6 +269,8 @@ export interface LiveClass {
   supervisorCountry: CountryCode;
   audienceMode?: 'all_students' | 'teacher_students' | 'selected_students';
   recipientStudentIds?: string[];
+  studentAccessMode?: LiveClassStudentAccessMode;
+  guestInviteTokenHash?: string;
   attendeesCount?: number;
   attendees?: LiveClassAttendee[];
   createdAt: string;

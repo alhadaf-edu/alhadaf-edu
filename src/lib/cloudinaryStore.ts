@@ -1,10 +1,13 @@
 import crypto from 'crypto';
 
-const CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || 'qbavq5bs';
-const API_KEY = process.env.CLOUDINARY_API_KEY || '557177435223116';
-const API_SECRET = process.env.CLOUDINARY_API_SECRET || 'm-UtPrsuMIFT2-ae4VY1u4EvP6I';
+const CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME;
+const API_KEY = process.env.CLOUDINARY_API_KEY;
+const API_SECRET = process.env.CLOUDINARY_API_SECRET;
 
 function getBasicAuthHeader(): string {
+  if (!CLOUD_NAME || !API_KEY || !API_SECRET) {
+    throw new Error('Cloudinary server credentials are not configured.');
+  }
   return `Basic ${Buffer.from(`${API_KEY}:${API_SECRET}`).toString('base64')}`;
 }
 
@@ -51,6 +54,9 @@ export async function readJsonStore<T>(
 
 export async function writeJsonStore<T>(key: string, data: T): Promise<boolean> {
   try {
+    if (!CLOUD_NAME || !API_KEY || !API_SECRET) {
+      throw new Error('Cloudinary server credentials are not configured.');
+    }
     const publicId = `alhadaf_db/${key}.json`;
     const timestamp = Math.floor(Date.now() / 1000);
     const paramsToSign = `invalidate=true&overwrite=true&public_id=${publicId}&timestamp=${timestamp}${API_SECRET}`;
@@ -90,6 +96,9 @@ export async function uploadRemoteFileToCloudinary(
   resourceType: 'image' | 'raw' = 'image'
 ): Promise<string | null> {
   try {
+    if (!CLOUD_NAME || !API_KEY || !API_SECRET) {
+      throw new Error('Cloudinary server credentials are not configured.');
+    }
     const timestamp = Math.floor(Date.now() / 1000);
     const paramsToSign = `folder=${folder}&timestamp=${timestamp}${API_SECRET}`;
     const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');

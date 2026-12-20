@@ -90,6 +90,12 @@ interface ParticipantInfo {
   participant?: Participant;
 }
 
+interface GuestJoinRequest {
+  id: string;
+  name: string;
+  requestedAt: string;
+}
+
 // Dedicated Zoom / Google Meet style video tile component
 function ParticipantTile({
   participantInfo,
@@ -200,6 +206,7 @@ export default function LiveClassRoomPage() {
   const [viewMode, setViewMode] = useState<'speaker' | 'gallery'>('gallery');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [openingInZaiNote, setOpeningInZaiNote] = useState(false);
 
   // Floating Annotation & Whiteboard Tool State (قلم عائم، فرشاة، وممحاة على الشاشة)
   const [isAnnotationOpen, setIsAnnotationOpen] = useState(false);
@@ -252,6 +259,7 @@ export default function LiveClassRoomPage() {
 
   // Real-Time Connected Participants & Chat
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [guestJoinRequests, setGuestJoinRequests] = useState<GuestJoinRequest[]>([]);
   const [activeSpeakerId, setActiveSpeakerId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -347,6 +355,54 @@ export default function LiveClassRoomPage() {
       clearInterval(interval);
     };
   }, [classData?.id, user, router]);
+
+  useEffect(() => {
+    if (!classData?.id || classData.studentAccessMode !== 'guest' || !isSupervisorForThisClass || !user) {
+      setGuestJoinRequests([]);
+      return;
+    }
+
+    let active = true;
+    const loadRequests = async () => {
+      try {
+        const headers = await getLiveClassAuthHeaders(user);
+        const response = await fetch('/api/live-classes/guest', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'list', classId: classData.id }),
+        });
+        const data = await response.json();
+        if (active && response.ok) setGuestJoinRequests(data.requests || []);
+      } catch {
+        if (active) setGuestJoinRequests([]);
+      }
+    };
+
+    void loadRequests();
+    const interval = setInterval(loadRequests, 3000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [classData?.id, classData?.studentAccessMode, isSupervisorForThisClass, user]);
+
+  const respondToGuestRequest = async (requestId: string, action: 'approve' | 'reject') => {
+    if (!classData || !user) return;
+    try {
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch('/api/live-classes/guest', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, classId: classData.id, requestId }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تحديث طلب الضيف.');
+      setGuestJoinRequests((current) => current.filter((item) => item.id !== requestId));
+      showToast(action === 'approve' ? 'تمت الموافقة على دخول الضيف.' : 'تم رفض طلب دخول الضيف.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'تعذر تحديث طلب الضيف.');
+    }
+  };
 
   // Update participants list helper
   const syncParticipantsList = useCallback((room: Room) => {
@@ -1841,6 +1897,30 @@ export default function LiveClassRoomPage() {
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
+  const openInZaiNote = async () => {
+    if (!user || !classData || openingInZaiNote) return;
+    setOpeningInZaiNote(true);
+    try {
+      const headers = await getLiveClassAuthHeaders(user);
+      const response = await fetch('/api/live-classes/app-link', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'issue', classId: classData.id }),
+        cache: 'no-store',
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.code) {
+        throw new Error(data.error || 'تعذر فتح الحصة في ZaiNote.');
+      }
+
+      roomRef.current?.disconnect();
+      window.location.href = `zainote://join?code=${encodeURIComponent(data.code)}`;
+    } catch (error) {
+      setOpeningInZaiNote(false);
+      showToast(error instanceof Error ? error.message : 'تعذر فتح الحصة في ZaiNote.');
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center space-y-4" dir="rtl">
@@ -1946,14 +2026,28 @@ export default function LiveClassRoomPage() {
             <span className="hidden sm:inline">{viewMode === 'gallery' ? 'عرض المنصة' : 'شبكة المشتركين'}</span>
           </button>
 
-          <button
-            onClick={handleCopyLink}
-            className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-700"
-            title="نسخ رابط الغرفة"
-          >
-            {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            <span className="hidden sm:inline">{copiedLink ? 'تم النسخ' : 'رابط الحصة'}</span>
-          </button>
+          {user && /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent) && (
+            <button
+              onClick={() => void openInZaiNote()}
+              disabled={openingInZaiNote}
+              className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              title="فتح الحصة من تطبيق ZaiNote"
+            >
+              <ExternalLink className="w-4 h-4" />
+              <span className="hidden sm:inline">{openingInZaiNote ? 'جاري الفتح...' : 'فتح في ZaiNote'}</span>
+            </button>
+          )}
+
+          {classData.studentAccessMode !== 'guest' && (
+            <button
+              onClick={handleCopyLink}
+              className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-700"
+              title="نسخ رابط الغرفة"
+            >
+              {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              <span className="hidden sm:inline">{copiedLink ? 'تم النسخ' : 'رابط الحصة'}</span>
+            </button>
+          )}
 
           <button
             onClick={toggleFullscreen}
@@ -1964,6 +2058,33 @@ export default function LiveClassRoomPage() {
           </button>
         </div>
       </header>
+
+      {isSupervisorForThisClass && classData.studentAccessMode === 'guest' && guestJoinRequests.length > 0 && (
+        <section className="z-10 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 sm:px-6">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
+            <strong className="text-sm text-amber-200">طلبات دخول الضيوف:</strong>
+            {guestJoinRequests.map((item) => (
+              <div key={item.id} className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+                <span className="text-sm text-white">{item.name}</span>
+                <button
+                  type="button"
+                  onClick={() => void respondToGuestRequest(item.id, 'approve')}
+                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white"
+                >
+                  موافقة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void respondToGuestRequest(item.id, 'reject')}
+                  className="rounded-lg bg-slate-700 px-2.5 py-1 text-xs font-bold text-slate-200"
+                >
+                  رفض
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Main Workspace (Zoom / Google Meet Style Gallery & Stage) */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">

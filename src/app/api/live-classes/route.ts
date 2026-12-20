@@ -16,6 +16,7 @@ import {
 } from '@/lib/liveClassRecipients';
 import { getUserCountry, normalizeRole } from '@/lib/rbac';
 import { normalizeSubjectName } from '@/lib/subjectPricing';
+import { createGuestInviteToken, hashGuestInviteToken } from '@/lib/liveClassGuest';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,9 +83,9 @@ async function notifyStudentsAboutLiveClass(
 }
 
 function getVisibleLiveClass(liveClass: LiveClass, caller: Awaited<ReturnType<typeof authenticateLiveClassRequest>>) {
-  if (caller && isLiveClassManager(liveClass, caller)) return liveClass;
   const visibleClass = { ...liveClass };
-  delete visibleClass.recipientStudentIds;
+  delete visibleClass.guestInviteTokenHash;
+  if (!caller || !isLiveClassManager(liveClass, caller)) delete visibleClass.recipientStudentIds;
   return visibleClass;
 }
 
@@ -272,9 +273,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'يمكنك إنشاء حصص للمواد المسجلة في ملفك كمعلم فقط.' }, { status: 403 });
     }
 
-    const audienceMode = ['all_students', 'teacher_students', 'selected_students'].includes(body.audienceMode)
+    const studentAccessMode = body.studentAccessMode === 'guest' ? 'guest' : 'account';
+    const requestedAudienceMode = ['all_students', 'teacher_students', 'selected_students'].includes(body.audienceMode)
       ? body.audienceMode as LiveClass['audienceMode']
       : 'all_students';
+    const audienceMode = studentAccessMode === 'guest' ? 'all_students' : requestedAudienceMode;
     const roster = audienceMode === 'all_students'
       ? []
       : await getLiveClassRoster(subjectName || 'المادة العامة', caller.role === 'TEACHER' ? caller.uid : undefined);
@@ -300,6 +303,7 @@ export async function POST(req: NextRequest) {
 
     const classId = `class_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const roomName = `live_class_${classId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const guestInviteToken = studentAccessMode === 'guest' ? createGuestInviteToken() : undefined;
 
     const newClass: LiveClass = {
       id: classId,
@@ -320,6 +324,8 @@ export async function POST(req: NextRequest) {
       supervisorCountry: selectedCountry,
       audienceMode,
       recipientStudentIds,
+      studentAccessMode,
+      ...(guestInviteToken ? { guestInviteTokenHash: hashGuestInviteToken(guestInviteToken) } : {}),
       attendeesCount: 0,
       attendees: [],
       createdAt: new Date().toISOString(),
@@ -347,7 +353,7 @@ export async function POST(req: NextRequest) {
     let notificationFailureCount = 0;
     let telegramFailureCount = 0;
     let notificationError: string | undefined;
-    if (body?.notifyStudents) {
+    if (body?.notifyStudents && studentAccessMode !== 'guest') {
       try {
         const result = await notifyStudentsAboutLiveClass(newClass);
         notifiedCount = result.notifiedCount;
@@ -371,10 +377,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const { guestInviteTokenHash: _secret, ...visibleClass } = newClass;
     return NextResponse.json({
       success: true,
       message: 'تم جدولة الحصة الافتراضية بنجاح!',
-      liveClass: newClass,
+      liveClass: visibleClass,
+      ...(guestInviteToken
+        ? { guestInviteUrl: `${SITE_URL}/live-classes/${encodeURIComponent(newClass.id)}/guest#invite=${encodeURIComponent(guestInviteToken)}` }
+        : {}),
       notifiedCount,
       notificationFailureCount,
       telegramFailureCount,
@@ -462,7 +472,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({
       success: true,
       message: 'تم تحديث حالة الحصة بنجاح',
-      liveClass: updatedClass,
+      liveClass: getVisibleLiveClass(updatedClass, caller),
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'تعذر تحديث الحصة.' }, { status: 500 });

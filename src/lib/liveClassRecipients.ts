@@ -88,6 +88,7 @@ export function canJoinLiveClass(
   if (isLiveClassManager(liveClass, user)) return true;
 
   if (user.role !== 'STUDENT') return false;
+  if (liveClass.studentAccessMode === 'guest') return false;
 
   if (liveClass.audienceMode === 'selected_students' || liveClass.audienceMode === 'teacher_students') {
     return (liveClass.recipientStudentIds || []).includes(user.uid);
