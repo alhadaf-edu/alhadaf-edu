@@ -14,7 +14,7 @@ export interface PlaylistInfo {
 
 export async function GET() {
   const channelId = YOUTUBE_CHANNEL_ID || 'UCb9BGNPlPd2dzg9lJsIaFYQ';
-  const apiKey = YOUTUBE_API_KEY || 'AIzaSyAq6d5qTdMPx79iPwotTCIcltV85pYLJYU';
+  const apiKey = YOUTUBE_API_KEY;
   const referer = process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app/';
 
   let videos: YouTubeVideo[] = [];

@@ -1,7 +1,7 @@
 import { YouTubeVideo, StageType, CountryCode } from '@/types';
 
 export const YOUTUBE_CHANNEL_ID = process.env.NEXT_PUBLIC_YOUTUBE_CHANNEL_ID || 'UCb9BGNPlPd2dzg9lJsIaFYQ';
-export const YOUTUBE_API_KEY = process.env.NEXT_PUBLIC_YOUTUBE_API_KEY || 'AIzaSyAq6d5qTdMPx79iPwotTCIcltV85pYLJYU';
+export const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || '';
 
 export interface ParsedVideoLesson {
   id: string;
@@ -128,6 +128,19 @@ export function parseVideoTitleToCurriculum(title: string, desc: string = ''): {
 
 // Fetch live channel videos with server API fallback
 export async function fetchChannelVideos(maxResults: number = 30): Promise<YouTubeVideo[]> {
+  if (typeof window !== 'undefined') {
+    try {
+      const response = await fetch('/api/youtube/sync', { cache: 'no-store' });
+      const data = await response.json();
+      if (response.ok && data?.success && Array.isArray(data.videos)) {
+        return data.videos.slice(0, Math.max(0, maxResults));
+      }
+    } catch (error) {
+      console.warn('YouTube server proxy request failed:', error);
+    }
+    return REAL_CHANNEL_VIDEOS.slice(0, Math.max(0, maxResults));
+  }
+
   const channelId = YOUTUBE_CHANNEL_ID;
   const apiKey = YOUTUBE_API_KEY;
   const referer = process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app/';
@@ -495,6 +508,23 @@ export const REAL_CHANNEL_VIDEOS: YouTubeVideo[] = [
 ];
 
 export async function fetchPlaylists(): Promise<{ id: string; title: string; description: string; count: number; thumbnail: string }[]> {
+  if (typeof window !== 'undefined') {
+    try {
+      const response = await fetch('/api/youtube/sync', { cache: 'no-store' });
+      const data = await response.json();
+      if (response.ok && data?.success && Array.isArray(data.playlists) && data.playlists.length > 0) {
+        return data.playlists;
+      }
+    } catch (error) {
+      console.warn('YouTube playlists proxy request failed:', error);
+    }
+    return [
+      { id: 'PL1', title: 'مقررات المرحلة الثانوية (مسارات وثانوية عامة)', description: 'فيزياء، أحياء، رياضيات', count: 6, thumbnail: 'https://i.ytimg.com/vi/kugCtC47aZo/hqdefault.jpg' },
+      { id: 'PL2', title: 'مقررات المرحلة المتوسطة والإعدادية', description: 'رياضيات، جبر وهندسة، دراسات اجتماعية', count: 5, thumbnail: 'https://i.ytimg.com/vi/hHAHtNUyHPM/hqdefault.jpg' },
+      { id: 'PL3', title: 'مقررات المرحلة الابتدائية', description: 'رياضيات، دراسات اجتماعية، علوم', count: 4, thumbnail: 'https://i.ytimg.com/vi/1NMuD5zFscc/hqdefault.jpg' },
+    ];
+  }
+
   const channelId = YOUTUBE_CHANNEL_ID;
   const apiKey = YOUTUBE_API_KEY;
   const referer = process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app/';
