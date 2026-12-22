@@ -17,34 +17,28 @@ export async function readJsonStore<T>(
   options: { throwOnError?: boolean } = {}
 ): Promise<T> {
   try {
+    if (!CLOUD_NAME) {
+      throw new Error('Cloudinary cloud name is not configured.');
+    }
+
     const publicId = `alhadaf_db/${key}.json`;
-    const listRes = await fetch(
-      `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/resources/raw/upload?prefix=${encodeURIComponent(publicId)}&max_results=5`,
+    const fileRes = await fetch(
+      `https://res.cloudinary.com/${CLOUD_NAME}/raw/upload/${publicId}`,
       {
-        headers: { Authorization: getBasicAuthHeader() },
         cache: 'no-store',
         signal: AbortSignal.timeout(5000),
       }
     );
-
-    if (!listRes.ok) {
-      if (options.throwOnError) throw new Error(`Cloudinary resource lookup failed with status ${listRes.status}.`);
-      return fallback;
-    }
-    const listData = await listRes.json();
-    const resources = Array.isArray(listData?.resources) ? listData.resources : [];
-    const match = resources.find((r: any) => r.public_id === publicId);
-    if (!match?.secure_url) return fallback;
-
-    const fileRes = await fetch(match.secure_url, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5000),
-    });
+    if (fileRes.status === 404) return fallback;
     if (!fileRes.ok) {
-      if (options.throwOnError) throw new Error(`Cloudinary file read failed with status ${fileRes.status}.`);
+      throw new Error(`Cloudinary file read failed with status ${fileRes.status}.`);
+    }
+    try {
+      return (await fileRes.json()) as T;
+    } catch (err) {
+      if (options.throwOnError) throw err;
       return fallback;
     }
-    return (await fileRes.json()) as T;
   } catch (err) {
     console.warn(`Cloudinary readJsonStore(${key}) warning:`, err);
     if (options.throwOnError) throw err;

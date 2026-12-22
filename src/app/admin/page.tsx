@@ -90,6 +90,7 @@ export default function AdminDashboardPage() {
   const [userActionMsg, setUserActionMsg] = useState('');
 
   const [usersLoading, setUsersLoading] = useState(false);
+  const [usersLoadError, setUsersLoadError] = useState('');
 
   // ─── SUBSCRIPTIONS & ACTIVATION CODES STATE ─────────────────────────────
   const [activationCodes, setActivationCodes] = useState<ActivationCode[]>([]);
@@ -423,32 +424,27 @@ export default function AdminDashboardPage() {
     } catch {}
 
     setUsersLoading(true);
+    setUsersLoadError('');
 
-    // 2. Fetch directly from Server Admin API (Firebase Auth + Firestore via Service Account)
-    const callerEmail = user?.email || profile?.email || '';
-    if (isAdmin && callerEmail) {
-      try {
-        const res = await fetch(`/api/admin/users?adminEmail=${encodeURIComponent(callerEmail)}`, {
+    try {
+      if (isAdmin) {
+        if (!user) throw new Error('تعذر التحقق من جلسة المشرف. سجّل الدخول مرة أخرى.');
+        const token = await user.getIdToken();
+        const res = await fetch('/api/admin/users', {
+          headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
         });
         const data = await res.json();
-        if (res.ok && data?.ok && Array.isArray(data.users)) {
-          setAllUsers(data.users);
-          try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(data.users)); } catch {}
-          setUsersLoading(false);
-          return;
+        if (!res.ok || !data?.ok || !Array.isArray(data.users)) {
+          throw new Error(data?.error || 'تعذر جلب الحسابات من Firebase.');
         }
-      } catch (err) {
-        console.warn('Admin API fetch users warning:', err);
+        setAllUsers(data.users);
+        try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(data.users)); } catch {}
+        return;
       }
-    }
 
-    // 3. Fallback: client Firestore fetch
-    if (!db) {
-      setUsersLoading(false);
-      return;
-    }
-    try {
+      // Moderators can only see profiles available through their client Firestore access.
+      if (!db) return;
       const querySnapshot = await getDocs(collection(db, 'users'));
       if (!querySnapshot.empty) {
         const list: UserProfile[] = [];
@@ -471,12 +467,14 @@ export default function AdminDashboardPage() {
         setAllUsers(normalizedUsers);
         try { localStorage.setItem(ALL_USERS_KEY, JSON.stringify(normalizedUsers)); } catch {}
       }
-    } catch (err) {
-      console.warn('Firestore fetch users notice:', err);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تعذر تحديث الحسابات من Firebase.';
+      setUsersLoadError(message);
+      console.warn('Admin users refresh failed:', error);
     } finally {
       setUsersLoading(false);
     }
-  }, [isAdmin, user?.email, profile?.email]);
+  }, [isAdmin, user]);
 
   useEffect(() => {
     if (isAdmin || isModerator) loadUsers();
@@ -2333,7 +2331,11 @@ export default function AdminDashboardPage() {
                     </div>
                     <div>
                       <h3 className="text-sm font-black text-slate-900 dark:text-white">قائمة المشتركين والحسابات</h3>
-                      <p className="text-xs text-slate-500">إجمالي {allUsers.length} مشترك مسجل بالمنصة</p>
+                      <p className="text-xs text-slate-500">
+                        {usersLoadError
+                          ? `تعذر تأكيد العدد الحالي؛ آخر بيانات محفوظة: ${allUsers.length} حساب`
+                          : `إجمالي ${allUsers.length} حساب مسجل بالمنصة`}
+                      </p>
                     </div>
                   </div>
 
@@ -2385,6 +2387,12 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               </div>
+
+              {usersLoadError && (
+                <div role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  تعذر تحديث قائمة الحسابات من Firebase: {usersLoadError}
+                </div>
+              )}
 
               {/* Table Body */}
               {filteredUsers.length === 0 ? (

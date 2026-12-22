@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  ADMIN_EMAIL,
   getServiceAccountCredentials,
   getGoogleAccessToken,
 } from '@/lib/firebaseAdmin';
 import { readJsonStore } from '@/lib/cloudinaryStore';
+import { authenticateLiveClassRequest } from '@/lib/liveClassAuth';
 import { TeacherProfileData, UserProfile } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -47,8 +47,8 @@ function decodeFirestoreDoc(docItem: any): Record<string, any> {
 
 export async function GET(req: NextRequest) {
   try {
-    const adminEmail = String(req.nextUrl.searchParams.get('adminEmail') || '').trim().toLowerCase();
-    if (adminEmail !== ADMIN_EMAIL) {
+    const caller = await authenticateLiveClassRequest(req);
+    if (!caller || caller.role !== 'SUPER_ADMIN') {
       return NextResponse.json({ ok: false, error: 'غير مصرح لك بالوصول.' }, { status: 403 });
     }
 
@@ -57,9 +57,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         ok: false,
         needsServiceAccount: true,
-        users: [],
         error: 'لم يتم العثور على FIREBASE_SERVICE_ACCOUNT_JSON في إعدادات الخادم.',
-      });
+      }, { status: 503 });
     }
 
     const accessToken = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
@@ -67,14 +66,20 @@ export async function GET(req: NextRequest) {
 
     // 1. Fetch users from Firestore `users` collection via Admin REST API
     try {
-      const fsRes = await fetch(
-        `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/users?pageSize=300`,
-        {
+      let pageToken = '';
+      do {
+        const query = new URLSearchParams({ pageSize: '1000' });
+        if (pageToken) query.set('pageToken', pageToken);
+        const fsRes = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${creds.projectId}/databases/(default)/documents/users?${query}`,
+          {
           headers: { Authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
+          }
+        );
+        if (!fsRes.ok) {
+          throw new Error(`Firestore users lookup failed with status ${fsRes.status}.`);
         }
-      );
-      if (fsRes.ok) {
         const fsData = await fsRes.json();
         const docs = Array.isArray(fsData?.documents) ? fsData.documents : [];
         for (const d of docs) {
@@ -83,58 +88,62 @@ export async function GET(req: NextRequest) {
             mergedMap.set(decoded.uid, decoded);
           }
         }
-      }
+        pageToken = fsData.nextPageToken || '';
+      } while (pageToken);
     } catch (err) {
       console.warn('Admin Firestore users fetch warning:', err);
     }
 
     // 2. Fetch all users from Firebase Authentication (`accounts:batchGet`)
-    try {
+    let nextPageToken = '';
+    do {
+      const query = new URLSearchParams({ maxResults: '1000' });
+      if (nextPageToken) query.set('nextPageToken', nextPageToken);
       const authRes = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/projects/${creds.projectId}/accounts:batchGet?maxResults=500`,
+        `https://identitytoolkit.googleapis.com/v1/projects/${creds.projectId}/accounts:batchGet?${query}`,
         {
           headers: { Authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
         }
       );
-      if (authRes.ok) {
-        const authData = await authRes.json();
-        const accounts = Array.isArray(authData?.users) ? authData.users : [];
-        for (const acc of accounts) {
-          const uid = String(acc.localId || '');
-          if (!uid) continue;
+      if (!authRes.ok) {
+        throw new Error(`Firebase Auth users lookup failed with status ${authRes.status}.`);
+      }
+      const authData = await authRes.json();
+      const accounts = Array.isArray(authData?.users) ? authData.users : [];
+      for (const acc of accounts) {
+        const uid = String(acc.localId || '');
+        if (!uid) continue;
 
-          const existing = mergedMap.get(uid);
-          const accEmail = acc.email || '';
-          const isAdm = accEmail.toLowerCase() === ADMIN_EMAIL;
-          const createdIso = acc.createdAt
-            ? new Date(Number(acc.createdAt)).toISOString()
-            : new Date().toISOString();
+        const existing = mergedMap.get(uid);
+        const accEmail = acc.email || '';
+        const isAdm = accEmail.toLowerCase() === caller.email.toLowerCase();
+        const createdIso = acc.createdAt
+          ? new Date(Number(acc.createdAt)).toISOString()
+          : new Date().toISOString();
 
-          if (existing) {
-            if (!existing.email && accEmail) existing.email = accEmail;
-            if (!existing.displayName && acc.displayName) existing.displayName = acc.displayName;
-            if (!existing.phoneNumber && acc.phoneNumber) existing.phoneNumber = acc.phoneNumber;
-            if (!existing.photoURL && acc.photoUrl) existing.photoURL = acc.photoUrl;
-          } else {
-            mergedMap.set(uid, {
-              uid,
-              email: accEmail,
-              displayName: acc.displayName || acc.phoneNumber || accEmail.split('@')[0] || 'مستخدم',
-              phoneNumber: acc.phoneNumber || undefined,
-              photoURL: acc.photoUrl || undefined,
-              role: isAdm ? 'superadmin' : 'student',
-              status: acc.disabled ? 'banned' : 'active',
-              savedLessons: [],
-              quizHistory: [],
-              createdAt: createdIso,
-            });
-          }
+        if (existing) {
+          if (!existing.email && accEmail) existing.email = accEmail;
+          if (!existing.displayName && acc.displayName) existing.displayName = acc.displayName;
+          if (!existing.phoneNumber && acc.phoneNumber) existing.phoneNumber = acc.phoneNumber;
+          if (!existing.photoURL && acc.photoUrl) existing.photoURL = acc.photoUrl;
+        } else {
+          mergedMap.set(uid, {
+            uid,
+            email: accEmail,
+            displayName: acc.displayName || acc.phoneNumber || accEmail.split('@')[0] || 'مستخدم',
+            phoneNumber: acc.phoneNumber || undefined,
+            photoURL: acc.photoUrl || undefined,
+            role: isAdm ? 'superadmin' : 'student',
+            status: acc.disabled ? 'banned' : 'active',
+            savedLessons: [],
+            quizHistory: [],
+            createdAt: createdIso,
+          });
         }
       }
-    } catch (err) {
-      console.warn('Admin Auth users fetch warning:', err);
-    }
+      nextPageToken = authData.nextPageToken || '';
+    } while (nextPageToken);
 
     const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true });
     const teacherUids = new Set(teachers.map((teacher) => teacher.uid));
