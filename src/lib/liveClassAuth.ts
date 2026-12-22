@@ -64,6 +64,7 @@ async function getUserProfile(uid: string, idToken: string): Promise<Partial<Use
         {
           headers: { Authorization: `Bearer ${accessToken}` },
           cache: 'no-store',
+          signal: AbortSignal.timeout(4000),
         }
       );
       if (response.ok) return decodeFirestoreDocument(await response.json());
@@ -78,6 +79,7 @@ async function getUserProfile(uid: string, idToken: string): Promise<Partial<Use
       {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
+        signal: AbortSignal.timeout(4000),
       }
     );
     if (response.ok) return decodeFirestoreDocument(await response.json());
@@ -128,8 +130,10 @@ export async function authenticateLiveClassRequest(
   if (!uid || account?.disabled) return null;
 
   const email = String(account.email || '').toLowerCase();
-  const profile = await getUserProfile(uid, idToken);
-  const teachers = await readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true });
+  const [profile, teachers] = await Promise.all([
+    getUserProfile(uid, idToken),
+    readJsonStore<TeacherProfileData[]>('teachers_profiles', [], { throwOnError: true }),
+  ]);
   const registeredTeacher = teachers.some((teacher) => teacher.uid === uid);
   const profileIsTeacher =
     String(profile.accountType || '').toLowerCase() === 'teacher' ||

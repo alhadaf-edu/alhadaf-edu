@@ -138,10 +138,13 @@ export async function GET(req: NextRequest) {
     const effectiveCountry: string | 'all' =
       caller.role === 'SUPER_ADMIN' ? requestedCountry || 'all' : caller.country;
 
-    const deletionState = await readLiveClassDeletionState();
+    const [deletionState, storedClasses] = await Promise.all([
+      readLiveClassDeletionState(),
+      readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []),
+    ]);
 
     // Always try Cloudinary store first (persistent across serverless cold starts), then memory/Firestore
-    let liveClasses: LiveClass[] = await readJsonStore<LiveClass[]>(LIVE_CLASSES_STORE_KEY, []);
+    let liveClasses = storedClasses;
 
     if (liveClasses.length === 0 && db) {
       const firestoreFetch = async () => {

@@ -1,4 +1,8 @@
 import crypto from 'crypto';
+import { cert } from 'firebase-admin/app';
+
+// Singleton pattern for Firebase Admin app initialization
+let adminApp: any = null;
 
 export const ADMIN_EMAIL = (
   process.env.ADMIN_EMAIL ||
@@ -49,6 +53,19 @@ const DEFAULT_SCOPES = [
   'https://www.googleapis.com/auth/datastore',
 ].join(' ');
 
+// Singleton: Return existing admin app or initialize once
+export function getAdminApp(): any {
+  if (!adminApp) {
+    const creds = getServiceAccountCredentials();
+    if (creds) {
+      adminApp = initializeApp({
+        credential: cert(creds),
+      }, 'admin');
+    }
+  }
+  return adminApp;
+}
+
 export async function getGoogleAccessToken(
   clientEmail: string,
   privateKey: string,
@@ -79,6 +96,7 @@ export async function getGoogleAccessToken(
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
       assertion: jwt,
     }),
+    signal: AbortSignal.timeout(5000),
   });
 
   const tokenData = await tokenRes.json();

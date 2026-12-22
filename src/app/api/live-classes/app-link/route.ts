@@ -8,6 +8,7 @@ import {
   canJoinLiveClass,
   isLiveClassMarkedDeleted,
   readLiveClassDeletionState,
+  LiveClassDeletionState,
 } from '@/lib/liveClassRecipients';
 import { db } from '@/lib/firebase';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
@@ -39,8 +40,7 @@ async function findClass(classId: string): Promise<LiveClass | undefined> {
   return snapshot.exists() ? snapshot.data() as LiveClass : undefined;
 }
 
-async function classIsAvailable(liveClass: LiveClass): Promise<boolean> {
-  const deleted = await readLiveClassDeletionState();
+function classIsAvailable(liveClass: LiveClass, deleted: LiveClassDeletionState): boolean {
   const status = String(liveClass.status || '').toLowerCase();
   const scheduledAt = new Date(liveClass.scheduledAt).getTime();
   return !isLiveClassMarkedDeleted(liveClass, deleted) &&
@@ -66,8 +66,15 @@ export async function POST(request: NextRequest) {
       const classId = String(body.classId || '');
       if (!classId) return errorResponse('معرف الحصة مطلوب.', 400);
 
-      const liveClass = await findClass(classId);
-      if (!liveClass || !await classIsAvailable(liveClass) || !canJoinLiveClass(liveClass, caller)) {
+      const [liveClass, deletionState] = await Promise.all([
+        findClass(classId),
+        readLiveClassDeletionState(),
+      ]);
+      if (
+        !liveClass ||
+        !classIsAvailable(liveClass, deletionState) ||
+        !canJoinLiveClass(liveClass, caller)
+      ) {
         return errorResponse('الحصة غير متاحة أو ليس لديك صلاحية دخولها.', 403);
       }
       if (liveClass.studentAccessMode === 'guest' && caller.role === 'STUDENT') {
@@ -108,12 +115,15 @@ export async function POST(request: NextRequest) {
       if (index < 0) return errorResponse('انتهت صلاحية الرابط أو تم استخدامه بالفعل.', 410);
 
       const [grant] = grants.splice(index, 1);
+      const [liveClass, deletionState] = await Promise.all([
+        findClass(grant.classId),
+        readLiveClassDeletionState(),
+      ]);
       if (!await writeJsonStore(APP_LINKS_STORE_KEY, grants)) {
         return errorResponse('تعذر التحقق من رابط الدخول. حاول مرة أخرى.', 503);
       }
 
-      const liveClass = await findClass(grant.classId);
-      if (!liveClass || !await classIsAvailable(liveClass)) {
+      if (!liveClass || !classIsAvailable(liveClass, deletionState)) {
         return errorResponse('الحصة انتهت أو لم تعد متاحة.', 410);
       }
 

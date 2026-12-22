@@ -13,6 +13,7 @@ import { db } from '@/lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 
 export const dynamic = 'force-dynamic';
+export const runtime = 'edge';
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,8 +27,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'معرف الحصة مطلوب للانضمام.' }, { status: 400 });
     }
 
-    const deletionState = await readLiveClassDeletionState();
-    const stored = await readJsonStore<LiveClass[]>('live_classes_store', []);
+    const [deletionState, stored] = await Promise.all([
+      readLiveClassDeletionState(),
+      readJsonStore<LiveClass[]>('live_classes_store', []),
+    ]);
     let liveClass = stored.find((item) => item.id === body.classId);
     if (!liveClass && db) {
       const snapshot = await getDoc(doc(db, 'live_classes', body.classId));
