@@ -1988,18 +1988,25 @@ export default function LiveClassRoomPage() {
         10_000,
         'انتهت مهلة تسجيل الدخول. حاول مرة أخرى.'
       );
-      const response = await fetchWithTimeout('/api/live-classes/app-link', {
+      const response = await fetchWithTimeout('/api/livekit/token', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'issue', classId: classData.id }),
+        body: JSON.stringify({ classId: classData.id, roomName: classData.roomName }),
         cache: 'no-store',
-      }, 12_000, 'استغرق تجهيز رابط ZaiNote وقتًا طويلًا. حاول مرة أخرى.');
+      }, 12_000, 'استغرق تجهيز اتصال ZaiNote وقتًا طويلًا. حاول مرة أخرى.');
       const data = await response.json();
-      if (!response.ok || !data.success || !data.code) {
-        throw new Error(data.error || 'تعذر فتح الحصة في ZaiNote.');
+      if (!response.ok || !data?.token || !data?.serverUrl) {
+        throw new Error(data?.error || 'تعذر فتح الحصة في ZaiNote.');
       }
 
-      const deepLink = `zainote://join?code=${encodeURIComponent(data.code)}`;
+      const params = new URLSearchParams({
+        token: String(data.token),
+        serverUrl: String(data.serverUrl),
+        roomName: String(data.roomName || classData.roomName),
+        name: String(data.name || profile?.displayName || user.displayName || 'معلم'),
+        role: String(data.role || 'TEACHER'),
+      });
+      const deepLink = `zainote://join?${params.toString()}`;
       roomRef.current?.disconnect();
       setOpeningInZaiNote(false);
       window.location.assign(deepLink);
