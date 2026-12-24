@@ -1,9 +1,37 @@
 import crypto from 'crypto';
-import { cert } from 'firebase-admin/app';
 
-// Singleton pattern for Firebase Admin app initialization
-let adminApp: any = null;
+// Service account credentials helper - returns credentials object if configured
+export function getServiceAccountCredentials(): { clientEmail: string; privateKey: string; projectId: string } | null {
+  // Try JSON string first
+  const jsonStr = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (jsonStr) {
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          clientEmail: parsed.client_email,
+          privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
+          projectId: parsed.project_id || 'alhadaf-edu',
+        };
+      }
+    } catch {}
+  }
 
+  // Try individual env vars
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY;
+  if (clientEmail && privateKey) {
+    return {
+      clientEmail,
+      privateKey: privateKey.replace(/\\n/g, '\n'),
+      projectId: 'alhadaf-edu',
+    };
+  }
+
+  return null;
+}
+
+// Admin email configuration - used for authentication endpoints
 export const ADMIN_EMAIL = (
   process.env.ADMIN_EMAIL ||
   process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
@@ -19,58 +47,25 @@ export interface ServiceAccountCredentials {
   projectId: string;
 }
 
-export function getServiceAccountCredentials(): ServiceAccountCredentials | null {
-  const jsonStr = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (jsonStr) {
-    try {
-      const parsed = JSON.parse(jsonStr);
-      if (parsed.client_email && parsed.private_key) {
-        return {
-          clientEmail: parsed.client_email,
-          privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
-          projectId: parsed.project_id || FIREBASE_PROJECT_ID,
-        };
-      }
-    } catch {}
-  }
-
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY;
-  if (clientEmail && privateKey) {
-    return {
-      clientEmail,
-      privateKey: privateKey.replace(/\\n/g, '\n'),
-      projectId: FIREBASE_PROJECT_ID,
-    };
-  }
-
-  return null;
-}
-
 const DEFAULT_SCOPES = [
   'https://www.googleapis.com/auth/identitytoolkit',
   'https://www.googleapis.com/auth/firebase',
   'https://www.googleapis.com/auth/datastore',
 ].join(' ');
 
-// Singleton: Return existing admin app or initialize once
-export function getAdminApp(): any {
-  if (!adminApp) {
-    const creds = getServiceAccountCredentials();
-    if (creds) {
-      adminApp = initializeApp({
-        credential: cert(creds),
-      }, 'admin');
-    }
-  }
-  return adminApp;
-}
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
 export async function getGoogleAccessToken(
   clientEmail: string,
   privateKey: string,
   scope: string = DEFAULT_SCOPES
 ): Promise<string> {
+  const cacheKey = `${clientEmail}:${scope}`;
+  const cached = tokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return cached.token;
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
   const claim = Buffer.from(
@@ -103,5 +98,11 @@ export async function getGoogleAccessToken(
   if (!tokenRes.ok || !tokenData.access_token) {
     throw new Error(tokenData?.error_description || 'فشل الحصول على رمز صلاحيات Firebase Admin');
   }
+
+  tokenCache.set(cacheKey, {
+    token: tokenData.access_token,
+    expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000,
+  });
+
   return tokenData.access_token;
 }

@@ -342,6 +342,22 @@ export default function LiveClassRoomPage() {
   useEffect(() => {
     if (!classId) return;
 
+    // Instant hydration from localStorage cache so the room UI appears immediately
+    let hasCached = false;
+    try {
+      const cached = localStorage.getItem('alhadaf_live_classes_v3');
+      if (cached) {
+        const list = JSON.parse(cached) as LiveClass[];
+        const cachedClass = Array.isArray(list) ? list.find((c) => c.id === classId) : undefined;
+        if (cachedClass) {
+          setClassData(cachedClass);
+          setErrorMsg('');
+          setLoading(false);
+          hasCached = true;
+        }
+      }
+    } catch {}
+
     const loadClass = async () => {
       try {
         const headers = await withTimeout(
@@ -360,13 +376,15 @@ export default function LiveClassRoomPage() {
           const found = data.classes[0];
           setClassData(found);
           setErrorMsg('');
-        } else {
+        } else if (!hasCached) {
           setClassData(null);
           setErrorMsg(data.error || 'الحصة غير موجودة أو ليس لديك صلاحية دخولها.');
         }
       } catch (error) {
-        setClassData(null);
-        setErrorMsg(error instanceof Error ? error.message : 'تعذر التحقق من صلاحية دخول الحصة.');
+        if (!hasCached) {
+          setClassData(null);
+          setErrorMsg(error instanceof Error ? error.message : 'تعذر التحقق من صلاحية دخول الحصة.');
+        }
       } finally {
         setLoading(false);
       }
@@ -374,124 +392,6 @@ export default function LiveClassRoomPage() {
 
     loadClass();
   }, [classId, user, router]);
-
-  // 2. Fetch LiveKit Token immediately when classId becomes available (avoids waterfall delay)
-  useEffect(() => {
-    if (!classId || !user) return;
-
-    let isMounted = true;
-    const roomRefLocal = roomRef;
-
-    const fetchLiveKitAndConnect = async () => {
-      try {
-        // Fetch token immediately without waiting for full classData
-        const authHeaders = await withTimeout(
-          getLiveClassAuthHeaders(user),
-          10_000,
-          'انتهت مهلة التحقق من تسجيل الدخول. Verify من اتصالك وحاول مرة أخرى.'
-        );
-
-        // Use classData roomName if available, otherwise use classId as fallback
-        const roomName = classData?.roomName || `${classId}-live`;
-        const tokenRes = await fetchWithTimeout('/api/livekit/token', {
-          method: 'POST',
-          headers: { ...authHeaders, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ classId, roomName }),
-        }, 12_000, 'استغرق تجهيز اتصال الحصة وقتًا طويلًا.حاول مرة أخرى.');
-
-        const tokenData = await tokenRes.json();
-
-        if (!isMounted) return;
-
-        if (tokenRes.ok && tokenData?.token && tokenData?.serverUrl) {
-          // Create and connect to LiveKit room immediately
-          const room = new Room({
-            adaptiveStream: true,
-            dynacast: true,
-            audioCaptureDefaults: {
-              autoGainControl: true,
-              echoCancellation: true,
-              noiseSuppression: true,
-            },
-            videoCaptureDefaults: {
-              resolution: { width: 1280, height: 720, frameRate: 30 },
-            },
-          });
-
-          roomRefLocal.current = room;
-
-          // Setup essential event listeners only
-          room.on(RoomEvent.Connected, () => {
-            if (!isMounted) return;
-            setConnectionStatus('connected');
-            setConnectionError('');
-            showToast('🟢 تم الاتصال بالغرفة الافتراضية بنجاح!');
-          });
-
-          room.on(RoomEvent.Reconnecting, () => {
-            if (!isMounted) return;
-            setConnectionStatus('reconnecting');
-            showToast('🔄 جاري إعادة الاتصال بالسيرفر...');
-          });
-
-          room.on(RoomEvent.Disconnected, () => {
-            if (!isMounted) return;
-            setConnectionStatus('disconnected');
-            setConnectionError('انقطعت الاتصال بالحصة.');
-          });
-
-          // Connect with timeout
-          await withTimeout(
-            room.connect(tokenData.serverUrl, tokenData.token, {
-              websocketTimeout: 10_000,
-              peerConnectionTimeout: 15_000,
-              maxRetries: 1,
-            }),
-            30_000,
-            'انتهت مهلة الاتصال بغرفة الحصة.Verify من الشبكة وحاول مرة أخرى.'
-          );
-
-          if (isMounted) {
-            setConnectionStatus('connected');
-            // Send welcome message
-            setMessages([
-              {
-                id: 'sys-welcome',
-                senderId: 'system',
-                senderName: 'نظام الهَدَّاف الافتراضي',
-                senderRole: 'SUPER_ADMIN',
-                text: `مرحباً بكم في حصة "${classData?.title || ''}". الميكروفون والكاميرا متاحان للمشاركة والتفاعل المباشر.`,
-                timestamp: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-              },
-            ]);
-          }
-        } else {
-          const errorMsg = tokenData?.error || 'تعذر الحصول على تصريح الدخول';
-          if (isMounted) {
-            setConnectionStatus('disconnected');
-            setConnectionError(errorMsg);
-            showToast('⚠️ ' + errorMsg);
-          }
-        }
-      } catch (err: any) {
-        if (!isMounted) return;
-        console.error('LiveKit connection error:', err);
-        setConnectionStatus('disconnected');
-        setConnectionError(err instanceof Error ? err.message : 'تعذر الاتصال بسيرفر البث.');
-        showToast('⚠️ ' + (err instanceof Error ? err.message : 'تعذر الاتصال') + '.Verify من الإنترنت ثم أعد المحاولة.');
-      }
-    };
-
-    void fetchLiveKitAndConnect();
-
-    return () => {
-      isMounted = false;
-      if (roomRefLocal.current) {
-        roomRefLocal.current.disconnect();
-        roomRefLocal.current = null;
-      }
-    };
-  }, [classId]);
 
   useEffect(() => {
     if (!classData?.id || !user) return;
@@ -2099,8 +1999,13 @@ export default function LiveClassRoomPage() {
         throw new Error(data.error || 'تعذر فتح الحصة في ZaiNote.');
       }
 
+      const deepLink = `zainote://join?code=${encodeURIComponent(data.code)}`;
       roomRef.current?.disconnect();
-      window.location.href = `zainote://join?code=${encodeURIComponent(data.code)}`;
+      window.location.assign(deepLink);
+      window.setTimeout(() => {
+        setOpeningInZaiNote(false);
+        showToast('إذا لم يفتح تطبيق ZaiNote تلقائياً، تأكد من تثبيته على جهازك أو افتح الرابط من متصفح Chrome.');
+      }, 2500);
     } catch (error) {
       setOpeningInZaiNote(false);
       showToast(error instanceof Error ? error.message : 'تعذر فتح الحصة في ZaiNote.');

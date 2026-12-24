@@ -51,52 +51,18 @@ function decodeFirestoreDocument(document: any): Partial<UserProfile> {
 }
 
 async function getUserProfile(uid: string, idToken: string): Promise<Partial<UserProfile>> {
-  const credentials = getServiceAccountCredentials();
-  if (credentials) {
-    try {
-      const accessToken = await getGoogleAccessToken(
-        credentials.clientEmail,
-        credentials.privateKey,
-        'https://www.googleapis.com/auth/datastore'
-      );
-      const response = await fetch(
-        `https://firestore.googleapis.com/v1/projects/${credentials.projectId}/databases/(default)/documents/users/${encodeURIComponent(uid)}`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(4000),
-        }
-      );
-      if (response.ok) return decodeFirestoreDocument(await response.json());
-    } catch (error) {
-      console.warn('Admin profile lookup failed; retrying with the signed-in user token:', error);
-    }
-  }
-
   try {
     const response = await fetch(
       `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(uid)}`,
       {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(1500),
       }
     );
     if (response.ok) return decodeFirestoreDocument(await response.json());
-    if (response.status !== 404) {
-      console.warn('Authenticated Firestore profile lookup failed:', response.status);
-    }
-  } catch (error) {
-    console.warn('Authenticated Firestore profile lookup failed:', error);
-  }
-
-  if (db) {
-    try {
-      const snapshot = await getDoc(doc(db, 'users', uid));
-      if (snapshot.exists()) return snapshot.data() as UserProfile;
-    } catch (error) {
-      console.warn('Live class profile lookup failed:', error);
-    }
+  } catch {
+    // Cloud Firestore may be disabled or slow; fall back to Auth + Cloudinary teacher profile
   }
 
   return {};
