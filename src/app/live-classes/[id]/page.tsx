@@ -2001,11 +2001,8 @@ export default function LiveClassRoomPage() {
 
       const deepLink = `zainote://join?code=${encodeURIComponent(data.code)}`;
       roomRef.current?.disconnect();
+      setOpeningInZaiNote(false);
       window.location.assign(deepLink);
-      window.setTimeout(() => {
-        setOpeningInZaiNote(false);
-        showToast('إذا لم يفتح تطبيق ZaiNote تلقائياً، تأكد من تثبيته على جهازك أو افتح الرابط من متصفح Chrome.');
-      }, 2500);
     } catch (error) {
       setOpeningInZaiNote(false);
       showToast(error instanceof Error ? error.message : 'تعذر فتح الحصة في ZaiNote.');

@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
 
 const LIVE_CLASSES_STORE_KEY = 'live_classes_store';
 const APP_LINKS_STORE_KEY = 'live_class_app_links';
-const APP_LINK_LIFETIME_MS = 60_000;
+const APP_LINK_LIFETIME_MS = 15 * 60_000;
 
 interface AppLinkGrant {
   codeHash: string;
@@ -43,11 +43,10 @@ async function findClass(classId: string): Promise<LiveClass | undefined> {
 function classIsAvailable(liveClass: LiveClass, deleted: LiveClassDeletionState): boolean {
   const status = String(liveClass.status || '').toLowerCase();
   const scheduledAt = new Date(liveClass.scheduledAt).getTime();
-  return !isLiveClassMarkedDeleted(liveClass, deleted) &&
-    status !== 'ended' && status !== 'cancelled' &&
-    !liveClass.endedAt &&
-    Number.isFinite(scheduledAt) &&
-    Date.now() < scheduledAt + 2 * 60 * 60 * 1000;
+  if (isLiveClassMarkedDeleted(liveClass, deleted)) return false;
+  if (status === 'ended' || status === 'cancelled' || liveClass.endedAt) return false;
+  if (status === 'live') return true;
+  return !Number.isFinite(scheduledAt) || Date.now() < scheduledAt + 6 * 60 * 60 * 1000;
 }
 
 function errorResponse(message: string, status: number) {
@@ -109,18 +108,16 @@ export async function POST(request: NextRequest) {
 
       const now = Date.now();
       const grants = await readJsonStore<AppLinkGrant[]>(APP_LINKS_STORE_KEY, []);
-      const index = grants.findIndex((grant) =>
-        grant.expiresAt > now && matchesGuestInviteToken(grant.codeHash, code)
-      );
-      if (index < 0) return errorResponse('انتهت صلاحية الرابط أو تم استخدامه بالفعل.', 410);
+      const validGrants = grants.filter((grant) => grant.expiresAt > now);
+      const grant = validGrants.find((g) => matchesGuestInviteToken(g.codeHash, code));
+      if (!grant) return errorResponse('انتهت صلاحية الرابط. اضغط على زر فتح في ZaiNote لتوليد رابط جديد.', 410);
 
-      const [grant] = grants.splice(index, 1);
       const [liveClass, deletionState] = await Promise.all([
         findClass(grant.classId),
         readLiveClassDeletionState(),
       ]);
-      if (!await writeJsonStore(APP_LINKS_STORE_KEY, grants)) {
-        return errorResponse('تعذر التحقق من رابط الدخول. حاول مرة أخرى.', 503);
+      if (validGrants.length !== grants.length) {
+        await writeJsonStore(APP_LINKS_STORE_KEY, validGrants);
       }
 
       if (!liveClass || !classIsAvailable(liveClass, deletionState)) {
@@ -135,7 +132,10 @@ export async function POST(request: NextRequest) {
         userEmail: grant.userEmail,
         userCountry: grant.userCountry as LiveClass['countryId'],
         classCountry: liveClass.countryId,
-        isClassManager: grant.userRole === 'TEACHER' && grant.userId === liveClass.supervisorId,
+        isClassManager:
+          grant.userRole === 'SUPER_ADMIN' ||
+          grant.userRole === 'COUNTRY_SUPERVISOR' ||
+          (grant.userRole === 'TEACHER' && grant.userId === liveClass.supervisorId),
         ttlSeconds: 30 * 60,
       });
       return NextResponse.json({ success: true, token });
