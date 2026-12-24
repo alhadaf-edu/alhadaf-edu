@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readJsonStore, writeJsonStore } from '@/lib/cloudinaryStore';
 import { sendPlatformAndTelegramNotification } from '@/lib/notify';
 import { ADMIN_EMAIL } from '@/lib/firebaseAdmin';
-import { buildSubjectPrices, SUBJECT_PRICES_STORE_KEY, normalizeSubjectName } from '@/lib/subjectPricing';
+import { ALL_SUBJECTS_LABEL, buildSubjectPrices, SUBJECT_PRICES_STORE_KEY, normalizeSubjectName } from '@/lib/subjectPricing';
 import { BookingRequest, SubjectSessionPrice, TeacherProfileData } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -64,9 +64,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'المعلم غير موجود أو لم يعد متاحاً.' }, { status: 404 });
     }
 
-    if (!teacher.subjects.some((teacherSubject) => normalizeSubjectName(teacherSubject) === normalizeSubjectName(subject))) {
+    const isAllSubjects = normalizeSubjectName(subject) === normalizeSubjectName(ALL_SUBJECTS_LABEL);
+    if (
+      !isAllSubjects &&
+      !teacher.subjects.some((teacherSubject) => normalizeSubjectName(teacherSubject) === normalizeSubjectName(subject))
+    ) {
       return NextResponse.json(
         { ok: false, error: 'المادة المحددة غير مسجلة لدى هذا المعلم.' },
+        { status: 400 }
+      );
+    }
+    if (isAllSubjects && !teacher.enableAllSubjectsPricing) {
+      return NextResponse.json(
+        { ok: false, error: 'خيار جميع المواد غير مفعل لهذا المعلم حالياً.' },
         { status: 400 }
       );
     }
@@ -221,9 +231,13 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'غير مصرح لك بتفعيل الدفع.' }, { status: 403 });
       }
 
+      const isAllSubjects = normalizeSubjectName(current.subject) === normalizeSubjectName(ALL_SUBJECTS_LABEL);
+      const unlockedSubjects = isAllSubjects ? (teacher?.subjects || []) : [current.subject];
       const updated: BookingRequest = {
         ...current,
         status: 'active_paid',
+        allSubjectsUnlocked: isAllSubjects,
+        unlockedSubjects,
         updatedAt: new Date().toISOString(),
       };
       bookings[idx] = updated;

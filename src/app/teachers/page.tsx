@@ -10,19 +10,28 @@ import IslamicPattern from '@/components/layout/IslamicPattern';
 import { BookOpenCheck, Search, Award, Video, ArrowLeft, Loader2 } from 'lucide-react';
 
 export default function TeachersDirectoryPage() {
-  const { profile, isAdmin } = useAuth();
+  const { profile, isAdmin, isModerator } = useAuth();
   const { selectedCountry } = useLessons();
 
   const [teachers, setTeachers] = useState<TeacherProfileData[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
+  const isPrivileged = isAdmin || isModerator;
   const countryCode = (!isAdmin && profile?.country) ? profile.country : selectedCountry;
   const countryInfo = ARAB_COUNTRIES.find((c) => c.code === countryCode) || ARAB_COUNTRIES[0];
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/teachers?country=${encodeURIComponent(isAdmin ? 'all' : countryCode)}`, {
+    const params = new URLSearchParams({
+      country: isAdmin ? 'all' : countryCode,
+    });
+    if (isPrivileged) {
+      params.set('includeHidden', '1');
+    } else if (profile?.uid) {
+      params.set('studentUid', profile.uid);
+    }
+    fetch(`/api/teachers?${params.toString()}`, {
       cache: 'no-store',
     })
       .then((r) => r.json())
@@ -33,7 +42,7 @@ export default function TeachersDirectoryPage() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [countryCode, isAdmin]);
+  }, [countryCode, isAdmin, isPrivileged, profile?.uid]);
 
   const filtered = teachers.filter((t) => {
     const q = search.trim().toLowerCase();

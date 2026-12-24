@@ -2,6 +2,7 @@ import { SUBJECTS } from '@/lib/curriculumData';
 import { SubjectSessionPrice, TeacherProfileData } from '@/types';
 
 export const SUBJECT_PRICES_STORE_KEY = 'subject_session_prices';
+export const ALL_SUBJECTS_LABEL = 'جميع المواد';
 
 export function normalizeSubjectName(subject: string): string {
   return subject.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
@@ -20,6 +21,9 @@ export function buildSubjectPrices(
     for (const subject of selectedTeacher?.subjects || []) {
       const normalized = normalizeSubjectName(subject);
       if (normalized) subjects.set(normalized, subject.trim());
+    }
+    if (selectedTeacher?.enableAllSubjectsPricing) {
+      subjects.set(normalizeSubjectName(ALL_SUBJECTS_LABEL), ALL_SUBJECTS_LABEL);
     }
   } else {
     for (const subject of SUBJECTS) {

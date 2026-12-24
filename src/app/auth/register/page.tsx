@@ -371,14 +371,27 @@ function RegisterPageContent() {
 
               {verifiedTgUser ? (
                 <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 p-3 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <p className="font-bold text-slate-900 dark:text-white">
-                      {verifiedTgUser.first_name} {verifiedTgUser.last_name || ''}
-                    </p>
-                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono" dir="ltr">
-                      {verifiedTgUser.phone_number}
-                      {verifiedTgUser.username ? ` • @${verifiedTgUser.username}` : ''}
-                    </p>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {verifiedTgUser.photo_url ? (
+                      <img
+                        src={verifiedTgUser.photo_url}
+                        alt={verifiedTgUser.first_name}
+                        className="h-10 w-10 rounded-full object-cover border border-emerald-300 shrink-0"
+                      />
+                    ) : (
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 font-black shrink-0">
+                        {(verifiedTgUser.first_name || 'م').charAt(0)}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 dark:text-white truncate">
+                        {verifiedTgUser.first_name} {verifiedTgUser.last_name || ''}
+                      </p>
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono truncate" dir="ltr">
+                        {verifiedTgUser.phone_number}
+                        {verifiedTgUser.username ? ` • @${verifiedTgUser.username}` : ''}
+                      </p>
+                    </div>
                   </div>
                   <button
                     type="button"

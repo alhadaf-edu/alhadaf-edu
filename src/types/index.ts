@@ -329,6 +329,10 @@ export interface TeacherProfileData {
   payoutHolderName?: string;
   agreedToCharter?: boolean;
   agreedToCharterAt?: string;
+  visibilityMode?: 'all' | 'selected' | 'hidden';
+  visibleToStudentIds?: string[];
+  hiddenFromStudentIds?: string[];
+  enableAllSubjectsPricing?: boolean;
   updatedAt: string;
 }
 
@@ -381,6 +385,8 @@ export interface BookingRequest {
   teacherPayoutSAR?: number;
   teacherPayoutEGP?: number;
   paymentMethod?: string;
+  unlockedSubjects?: string[];
+  allSubjectsUnlocked?: boolean;
   createdAt: string;
   updatedAt: string;
 }

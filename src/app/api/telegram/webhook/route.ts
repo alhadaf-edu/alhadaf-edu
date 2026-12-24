@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -62,21 +63,61 @@ async function fetchTelegramPhotoUrl(userId: number, botToken: string): Promise<
   try {
     const photosRes = await fetch(
       `https://api.telegram.org/bot${botToken}/getUserProfilePhotos?user_id=${userId}&limit=1`,
-      { signal: AbortSignal.timeout(1500) }
+      { signal: AbortSignal.timeout(4000) }
     );
     const photosData = await photosRes.json();
-    const fileId = photosData?.result?.photos?.[0]?.[0]?.file_id;
+    const photoSizes = photosData?.result?.photos?.[0];
+    const fileId = Array.isArray(photoSizes) && photoSizes.length > 0
+      ? photoSizes[photoSizes.length - 1]?.file_id || photoSizes[0]?.file_id
+      : undefined;
     if (!fileId) return undefined;
 
     const fileRes = await fetch(
       `https://api.telegram.org/bot${botToken}/getFile?file_id=${fileId}`,
-      { signal: AbortSignal.timeout(1500) }
+      { signal: AbortSignal.timeout(4000) }
     );
     const fileData = await fileRes.json();
     const filePath = fileData?.result?.file_path;
     if (!filePath) return undefined;
 
-    return `https://api.telegram.org/file/bot${botToken}/${filePath}`;
+    const tgFileUrl = `https://api.telegram.org/file/bot${botToken}/${filePath}`;
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    const apiKey = process.env.CLOUDINARY_API_KEY;
+    const apiSecret = process.env.CLOUDINARY_API_SECRET;
+    if (cloudName && apiKey && apiSecret) {
+      try {
+        const imgRes = await fetch(tgFileUrl, { signal: AbortSignal.timeout(5000) });
+        if (imgRes.ok) {
+          const arrayBuffer = await imgRes.arrayBuffer();
+          const timestamp = Math.floor(Date.now() / 1000);
+          const publicId = `tg_${userId}`;
+          const folder = 'alhadaf_avatars';
+          const paramsToSign = `folder=${folder}&overwrite=true&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+          const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
+
+          const formData = new FormData();
+          formData.append('file', new Blob([arrayBuffer], { type: 'image/jpeg' }), `tg_${userId}.jpg`);
+          formData.append('api_key', apiKey);
+          formData.append('timestamp', String(timestamp));
+          formData.append('public_id', publicId);
+          formData.append('folder', folder);
+          formData.append('overwrite', 'true');
+          formData.append('signature', signature);
+
+          const uploadRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+            method: 'POST',
+            body: formData,
+            signal: AbortSignal.timeout(6000),
+          });
+          if (uploadRes.ok) {
+            const uploadData = await uploadRes.json();
+            if (uploadData?.secure_url) return String(uploadData.secure_url);
+          }
+        }
+      } catch {}
+    }
+
+    return tgFileUrl;
   } catch {
     return undefined;
   }

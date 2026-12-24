@@ -64,7 +64,7 @@ export default function AdminDashboardPage() {
     setSyncMode 
   } = useLessons();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'subscriptions' | 'subject_pricing' | 'users'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'lessons' | 'quizzes' | 'live_classes' | 'youtube' | 'subscriptions' | 'teachers_mgmt' | 'users'>('overview');
   
   // Country isolation filter in Admin Dashboard ('all' or specific CountryCode)
   const [adminCountry, setAdminCountry] = useState<CountryCode | 'all'>('all');
@@ -91,6 +91,33 @@ export default function AdminDashboardPage() {
 
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersLoadError, setUsersLoadError] = useState('');
+
+  // ─── TEACHER MANAGEMENT & VISIBILITY STATE ────────────────────────────────
+  const [teacherMgmtNotice, setTeacherMgmtNotice] = useState('');
+  const [editingTeacher, setEditingTeacher] = useState<TeacherProfileData | null>(null);
+  const [teacherEditForm, setTeacherEditForm] = useState<{
+    displayName: string;
+    bio: string;
+    experienceYears: number;
+    subjectsText: string;
+    payoutMethod: string;
+    payoutAccount: string;
+    payoutHolderName: string;
+  }>({
+    displayName: '',
+    bio: '',
+    experienceYears: 1,
+    subjectsText: '',
+    payoutMethod: 'stcpay',
+    payoutAccount: '',
+    payoutHolderName: '',
+  });
+  const [savingTeacherEdit, setSavingTeacherEdit] = useState(false);
+  const [visibilityTeacher, setVisibilityTeacher] = useState<TeacherProfileData | null>(null);
+  const [visibilityModeInput, setVisibilityModeInput] = useState<'all' | 'selected' | 'hidden'>('all');
+  const [visibleStudentIdsInput, setVisibleStudentIdsInput] = useState<string[]>([]);
+  const [hiddenStudentIdsInput, setHiddenStudentIdsInput] = useState<string[]>([]);
+  const [savingVisibility, setSavingVisibility] = useState(false);
 
   // ─── SUBSCRIPTIONS & ACTIVATION CODES STATE ─────────────────────────────
   const [activationCodes, setActivationCodes] = useState<ActivationCode[]>([]);
@@ -196,10 +223,15 @@ export default function AdminDashboardPage() {
 
   const fetchSubjectPrices = useCallback(async (requestedTeacherUid?: string) => {
     const callerEmail = user?.email || profile?.email || '';
-    if (!callerEmail) return;
+    if (!callerEmail && !user) return;
     setSubjectPricesLoading(true);
     try {
-      const teachersResponse = await fetch('/api/teachers?country=all', { cache: 'no-store' });
+      const idToken = user ? await user.getIdToken().catch(() => '') : '';
+      const teacherCountryParam = isAdmin ? 'all' : (profile?.assignedCountry || profile?.country || 'all');
+      const teachersResponse = await fetch(
+        `/api/teachers?country=${encodeURIComponent(teacherCountryParam)}&includeHidden=1`,
+        { cache: 'no-store' }
+      );
       const teachersData = await teachersResponse.json();
       if (!teachersResponse.ok || !teachersData?.ok || !Array.isArray(teachersData.teachers)) {
         throw new Error(teachersData?.error || 'تعذر تحميل قائمة المعلمين.');
@@ -207,16 +239,20 @@ export default function AdminDashboardPage() {
       const teachers = teachersData.teachers as TeacherProfileData[];
       setPricingTeachers(teachers);
       const teacherUid = requestedTeacherUid || selectedPricingTeacherUid || teachers[0]?.uid || '';
-      if (!teacherUid) {
+      const effectiveUid = (teacherUid && teachers.some((t) => t.uid === teacherUid)) ? teacherUid : (teachers[0]?.uid || '');
+      if (!effectiveUid) {
         setSelectedPricingTeacherUid('');
         setSubjectPrices([]);
         setSubjectPricesMessage('لا يوجد معلمون مسجلون لتخصيص أسعار المواد لهم.');
         return;
       }
-      setSelectedPricingTeacherUid(teacherUid);
+      setSelectedPricingTeacherUid(effectiveUid);
       const res = await fetch(
-        `/api/admin/subject-pricing?adminEmail=${encodeURIComponent(callerEmail)}&teacherUid=${encodeURIComponent(teacherUid)}`,
-        { cache: 'no-store' }
+        `/api/admin/subject-pricing?adminEmail=${encodeURIComponent(callerEmail)}&teacherUid=${encodeURIComponent(effectiveUid)}`,
+        {
+          cache: 'no-store',
+          headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+        }
       );
       const data = await res.json();
       if (!res.ok || !data?.ok || !Array.isArray(data.prices)) {
@@ -230,17 +266,21 @@ export default function AdminDashboardPage() {
     } finally {
       setSubjectPricesLoading(false);
     }
-  }, [user?.email, profile?.email, selectedPricingTeacherUid]);
+  }, [user, profile?.email, profile?.assignedCountry, profile?.country, isAdmin, selectedPricingTeacherUid]);
 
   const saveSubjectPrices = async () => {
     const adminEmail = user?.email || profile?.email || '';
-    if (!adminEmail || !selectedPricingTeacherUid) return;
+    if ((!adminEmail && !user) || !selectedPricingTeacherUid) return;
     setSubjectPricesSaving(true);
     setSubjectPricesMessage('');
     try {
+      const idToken = user ? await user.getIdToken().catch(() => '') : '';
       const res = await fetch('/api/admin/subject-pricing', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           adminEmail,
           teacherUid: selectedPricingTeacherUid,
@@ -344,7 +384,7 @@ export default function AdminDashboardPage() {
   }, [user?.email, profile?.email]);
 
   useEffect(() => {
-    if (activeTab === 'subject_pricing' && isAdmin) {
+    if (activeTab === 'teachers_mgmt' && (isAdmin || isModerator)) {
       fetchSubjectPrices();
     }
     if (activeTab === 'subscriptions' && isAdmin) {
@@ -354,7 +394,7 @@ export default function AdminDashboardPage() {
       fetchAdminBookings();
       fetchTeacherPayouts();
     }
-  }, [activeTab, isAdmin, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings, fetchTeacherPayouts, fetchSubjectPrices]);
+  }, [activeTab, isAdmin, isModerator, fetchActivationCodes, fetchSubscriptionRequests, fetchEditablePlans, fetchAdminBookings, fetchTeacherPayouts, fetchSubjectPrices]);
 
   const handleGenerateCode = async () => {
     const callerEmail = user?.email || profile?.email || '';
@@ -1022,7 +1062,7 @@ export default function AdminDashboardPage() {
             { id: 'live_classes', label: 'الحصص المباشرة والصفوف', icon: Radio, adminOnly: false },
             { id: 'quizzes', label: `الاختبارات (${filteredQuizzes.length})`, icon: HelpCircle, adminOnly: false },
             { id: 'youtube', label: 'YouTube', icon: RefreshCw, adminOnly: true },
-            { id: 'subject_pricing', label: 'تسعير المواد', icon: BookOpen, adminOnly: true },
+            { id: 'teachers_mgmt', label: `إدارة المعلمين والتسعير (${pricingTeachers.length})`, icon: BookOpen, adminOnly: false },
             { id: 'subscriptions', label: 'الاشتراكات والأكواد', icon: KeyRound, adminOnly: true },
             { id: 'users', label: `المستخدمون والمشرفون (${allUsers.length})`, icon: Users, adminOnly: true },
           ].filter(t => !t.adminOnly || isAdmin).map((tab) => (
@@ -1305,16 +1345,209 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {activeTab === 'subject_pricing' && isAdmin && (
-          <div className="space-y-5">
+        {activeTab === 'teachers_mgmt' && (isAdmin || isModerator) && (
+          <div className="space-y-6">
+            {teacherMgmtNotice && (
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                {teacherMgmtNotice}
+              </div>
+            )}
+
+            {/* 1. Full Teacher Pages Management */}
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                    إدارة صفحات المعلمين والتحكم في الظهور للطلاب
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    يمكنك تعديل بيانات أي معلم، حذف صفحته، أو تحديد من يراها ومن تُخفى عنه من الطلاب، وتُحدّث التعديلات فوراً.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchSubjectPrices()}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  تحديث القائمة
+                </button>
+              </div>
+
+              {pricingTeachers.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-500">لا يوجد معلمون مسجلون حالياً.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] text-right text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3 font-bold">المعلم</th>
+                        <th className="px-4 py-3 font-bold">المواد</th>
+                        <th className="px-4 py-3 font-bold">حالة الظهور للطلاب</th>
+                        <th className="px-4 py-3 font-bold">خيار جميع المواد</th>
+                        <th className="px-4 py-3 font-bold">الإجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {pricingTeachers.map((teacher) => {
+                        const visMode = teacher.visibilityMode || 'all';
+                        return (
+                          <tr key={teacher.uid}>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                <div className="h-9 w-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black overflow-hidden shrink-0">
+                                  {teacher.photoURL ? (
+                                    <img src={teacher.photoURL} alt={teacher.displayName} className="h-full w-full object-cover" />
+                                  ) : (
+                                    teacher.displayName.charAt(0)
+                                  )}
+                                </div>
+                                <div>
+                                  <p className="font-black text-slate-900 dark:text-white">أ/ {teacher.displayName}</p>
+                                  <p className="text-[11px] text-slate-500">خبرة {teacher.experienceYears} سنوات</p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs">
+                              {(teacher.subjects || []).join('، ') || '—'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black ${
+                                visMode === 'hidden'
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                  : visMode === 'selected'
+                                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-gold-400'
+                                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              }`}>
+                                {visMode === 'hidden'
+                                  ? 'مخفي عن الجميع'
+                                  : visMode === 'selected'
+                                    ? `لطلاب محددين (${(teacher.visibleToStudentIds || []).length})`
+                                    : (teacher.hiddenFromStudentIds || []).length > 0
+                                      ? `ظاهر (ما عدا ${teacher.hiddenFromStudentIds?.length})`
+                                      : 'ظاهر لجميع الطلاب'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const callerEmail = user?.email || profile?.email || '';
+                                  const idToken = user ? await user.getIdToken().catch(() => '') : '';
+                                  const nextVal = !teacher.enableAllSubjectsPricing;
+                                  const res = await fetch('/api/teachers', {
+                                    method: 'PATCH',
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+                                    },
+                                    body: JSON.stringify({
+                                      adminEmail: callerEmail,
+                                      uid: teacher.uid,
+                                      enableAllSubjectsPricing: nextVal,
+                                    }),
+                                  });
+                                  const d = await res.json();
+                                  if (d?.ok) {
+                                    setTeacherMgmtNotice(`✅ تم ${nextVal ? 'تفعيل' : 'إلغاء'} خيار «جميع المواد» للمعلم أ/ ${teacher.displayName}`);
+                                    await fetchSubjectPrices(teacher.uid);
+                                  }
+                                }}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border ${
+                                  teacher.enableAllSubjectsPricing
+                                    ? 'bg-primary-600 text-white border-primary-600'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {teacher.enableAllSubjectsPricing ? 'مفعّل ✓' : 'تفعيل جميع المواد'}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedPricingTeacherUid(teacher.uid);
+                                    void fetchSubjectPrices(teacher.uid);
+                                  }}
+                                  className="rounded-lg bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-gold-400 px-2.5 py-1.5 text-[11px] font-bold"
+                                >
+                                  تسعير المواد
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTeacher(teacher);
+                                    setTeacherEditForm({
+                                      displayName: teacher.displayName || '',
+                                      bio: teacher.bio || '',
+                                      experienceYears: teacher.experienceYears || 1,
+                                      subjectsText: (teacher.subjects || []).join('، '),
+                                      payoutMethod: teacher.payoutMethod || 'stcpay',
+                                      payoutAccount: teacher.payoutAccount || '',
+                                      payoutHolderName: teacher.payoutHolderName || '',
+                                    });
+                                  }}
+                                  className="rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 text-[11px] font-bold"
+                                >
+                                  تعديل
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVisibilityTeacher(teacher);
+                                    setVisibilityModeInput(teacher.visibilityMode || 'all');
+                                    setVisibleStudentIdsInput(teacher.visibleToStudentIds || []);
+                                    setHiddenStudentIdsInput(teacher.hiddenFromStudentIds || []);
+                                  }}
+                                  className="rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-gold-400 px-2.5 py-1.5 text-[11px] font-bold"
+                                >
+                                  الظهور
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`هل أنت متأكد من حذف صفحة المعلم أ/ ${teacher.displayName} نهائياً؟`)) return;
+                                    const callerEmail = user?.email || profile?.email || '';
+                                    const idToken = user ? await user.getIdToken().catch(() => '') : '';
+                                    const res = await fetch(
+                                      `/api/teachers?uid=${encodeURIComponent(teacher.uid)}&adminEmail=${encodeURIComponent(callerEmail)}`,
+                                      {
+                                        method: 'DELETE',
+                                        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+                                      }
+                                    );
+                                    const d = await res.json();
+                                    if (d?.ok) {
+                                      setTeacherMgmtNotice(`🗑️ تم حذف صفحة المعلم أ/ ${teacher.displayName} بنجاح.`);
+                                      await fetchSubjectPrices();
+                                    } else {
+                                      setTeacherMgmtNotice(d?.error || 'تعذر حذف صفحة المعلم.');
+                                    }
+                                  }}
+                                  className="rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 px-2.5 py-1.5 text-[11px] font-bold"
+                                >
+                                  حذف
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Teacher Subject & All-Subjects Pricing */}
             <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                    تسعير الحصص حسب المادة
+                    تسعير الحصص للمعلم (مواد محددة أو جميع المواد)
                   </h2>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    اختر المعلم لتظهر مواده المسجلة فقط، ثم حدد سعر الطالب ومستحق المعلم لكل مادة. تُحفظ الأسعار مع طلب الحجز ولا تتغير إذا عُدّلت لاحقًا.
+                    اختر المعلم لتحديد سعر الطالب ومستحق المعلم لكل مادة (أو خيار «جميع المواد» بعد تفعيله). يظهر السعر المحدد لكل طرف بدون تداخل.
                   </p>
                   <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
                     المعلم:
@@ -1441,6 +1674,249 @@ export default function AdminDashboardPage() {
                 </div>
               )}
             </div>
+
+            {/* Edit Teacher Modal */}
+            {editingTeacher && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
+                <div className="w-full max-w-lg rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 my-8">
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">
+                      تعديل صفحة المعلم: أ/ {editingTeacher.displayName}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTeacher(null)}
+                      className="rounded-lg p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">الاسم:</label>
+                      <input
+                        type="text"
+                        value={teacherEditForm.displayName}
+                        onChange={(e) => setTeacherEditForm((p) => ({ ...p, displayName: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">سنوات الخبرة:</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={teacherEditForm.experienceYears}
+                        onChange={(e) => setTeacherEditForm((p) => ({ ...p, experienceYears: Number(e.target.value) || 1 }))}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">المواد (افصل بينها بفاصلة):</label>
+                      <input
+                        type="text"
+                        value={teacherEditForm.subjectsText}
+                        onChange={(e) => setTeacherEditForm((p) => ({ ...p, subjectsText: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">النبذة التعريفية:</label>
+                      <textarea
+                        rows={3}
+                        value={teacherEditForm.bio}
+                        onChange={(e) => setTeacherEditForm((p) => ({ ...p, bio: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">وسيلة الاستلام:</label>
+                        <select
+                          value={teacherEditForm.payoutMethod}
+                          onChange={(e) => setTeacherEditForm((p) => ({ ...p, payoutMethod: e.target.value }))}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 font-bold"
+                        >
+                          <option value="stcpay">STC Pay</option>
+                          <option value="bank_sa">تحويل بنكي (آيبان)</option>
+                          <option value="vodafone_cash">فودافون كاش</option>
+                          <option value="wepay">WE Pay</option>
+                          <option value="instapay">إنستاباي</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">رقم الحساب / المحفظة:</label>
+                        <input
+                          type="text"
+                          value={teacherEditForm.payoutAccount}
+                          onChange={(e) => setTeacherEditForm((p) => ({ ...p, payoutAccount: e.target.value }))}
+                          dir="ltr"
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingTeacherEdit}
+                    onClick={async () => {
+                      setSavingTeacherEdit(true);
+                      try {
+                        const callerEmail = user?.email || profile?.email || '';
+                        const idToken = user ? await user.getIdToken().catch(() => '') : '';
+                        const subjects = teacherEditForm.subjectsText.split(/[،,]/).map((s) => s.trim()).filter(Boolean);
+                        const res = await fetch('/api/teachers', {
+                          method: 'PATCH',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+                          },
+                          body: JSON.stringify({
+                            adminEmail: callerEmail,
+                            uid: editingTeacher.uid,
+                            displayName: teacherEditForm.displayName,
+                            bio: teacherEditForm.bio,
+                            experienceYears: teacherEditForm.experienceYears,
+                            subjects,
+                            payoutMethod: teacherEditForm.payoutMethod,
+                            payoutAccount: teacherEditForm.payoutAccount,
+                            payoutHolderName: teacherEditForm.payoutHolderName,
+                          }),
+                        });
+                        const d = await res.json();
+                        if (d?.ok) {
+                          setTeacherMgmtNotice(`✅ تم حفظ تعديلات أ/ ${teacherEditForm.displayName} وتحديث صفحته فوراً.`);
+                          setEditingTeacher(null);
+                          await fetchSubjectPrices(editingTeacher.uid);
+                        } else {
+                          setTeacherMgmtNotice(d?.error || 'تعذر حفظ التعديلات.');
+                        }
+                      } finally {
+                        setSavingTeacherEdit(false);
+                      }
+                    }}
+                    className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-3 text-xs font-black shadow"
+                  >
+                    {savingTeacherEdit ? 'جارٍ الحفظ...' : 'حفظ التعديلات فوراً'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Visibility Control Modal */}
+            {visibilityTeacher && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
+                <div className="w-full max-w-lg rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 my-8">
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">
+                      التحكم في ظهور صفحة أ/ {visibilityTeacher.displayName} للطلاب
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setVisibilityTeacher(null)}
+                      className="rounded-lg p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <label className="block font-bold text-slate-700 dark:text-slate-300">نطاق الظهور:</label>
+                    <select
+                      value={visibilityModeInput}
+                      onChange={(e) => setVisibilityModeInput(e.target.value as 'all' | 'selected' | 'hidden')}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 font-bold"
+                    >
+                      <option value="all">ظاهر لجميع طلاب المنهج (مع إمكانية الاستثناء)</option>
+                      <option value="selected">ظاهر لطلاب محددين فقط</option>
+                      <option value="hidden">مخفي عن جميع الطلاب</option>
+                    </select>
+
+                    {visibilityModeInput !== 'hidden' && (
+                      <div className="space-y-2">
+                        <label className="block font-bold text-slate-700 dark:text-slate-300">
+                          {visibilityModeInput === 'selected'
+                            ? 'اختر الطلاب المسموح لهم برؤية المعلم:'
+                            : 'اختر الطلاب المخفي عنهم هذا المعلم (اختياري):'}
+                        </label>
+                        <div className="max-h-52 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 p-2.5 space-y-1.5">
+                          {allUsers.filter((u) => u.role === 'student').length === 0 ? (
+                            <p className="text-slate-400 text-center py-4">لا توجد قائمة طلاب محملة بعد (افتح تبويب المستخدمين أو أعد المحاولة).</p>
+                          ) : (
+                            allUsers.filter((u) => u.role === 'student').map((student) => {
+                              const list = visibilityModeInput === 'selected' ? visibleStudentIdsInput : hiddenStudentIdsInput;
+                              const checked = list.includes(student.uid);
+                              return (
+                                <label key={student.uid} className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      if (visibilityModeInput === 'selected') {
+                                        setVisibleStudentIdsInput((prev) =>
+                                          checked ? prev.filter((id) => id !== student.uid) : [...prev, student.uid]
+                                        );
+                                      } else {
+                                        setHiddenStudentIdsInput((prev) =>
+                                          checked ? prev.filter((id) => id !== student.uid) : [...prev, student.uid]
+                                        );
+                                      }
+                                    }}
+                                  />
+                                  <span className="font-bold text-slate-800 dark:text-slate-200">{student.displayName}</span>
+                                  <span className="text-[10px] text-slate-400 mr-auto">{student.phoneNumber || student.email}</span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingVisibility}
+                    onClick={async () => {
+                      setSavingVisibility(true);
+                      try {
+                        const callerEmail = user?.email || profile?.email || '';
+                        const idToken = user ? await user.getIdToken().catch(() => '') : '';
+                        const res = await fetch('/api/teachers', {
+                          method: 'PATCH',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+                          },
+                          body: JSON.stringify({
+                            adminEmail: callerEmail,
+                            uid: visibilityTeacher.uid,
+                            visibilityMode: visibilityModeInput,
+                            visibleToStudentIds: visibleStudentIdsInput,
+                            hiddenFromStudentIds: hiddenStudentIdsInput,
+                          }),
+                        });
+                        const d = await res.json();
+                        if (d?.ok) {
+                          setTeacherMgmtNotice(`✅ تم تحديث صلاحيات ظهور أ/ ${visibilityTeacher.displayName} للطلاب.`);
+                          setVisibilityTeacher(null);
+                          await fetchSubjectPrices(visibilityTeacher.uid);
+                        } else {
+                          setTeacherMgmtNotice(d?.error || 'تعذر حفظ إعدادات الظهور.');
+                        }
+                      } finally {
+                        setSavingVisibility(false);
+                      }
+                    }}
+                    className="w-full rounded-xl bg-primary-600 hover:bg-primary-700 text-white py-3 text-xs font-black shadow"
+                  >
+                    {savingVisibility ? 'جارٍ الحفظ...' : 'حفظ إعدادات الظهور'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

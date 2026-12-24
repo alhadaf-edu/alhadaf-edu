@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { ARAB_COUNTRIES, getStagesForCountry } from '@/lib/curriculumData';
 import { BookingRequest, DirectMessage, SubjectSessionPrice, TeacherPost, TeacherProfileData } from '@/types';
-import { normalizeSubjectName } from '@/lib/subjectPricing';
+import { ALL_SUBJECTS_LABEL, normalizeSubjectName } from '@/lib/subjectPricing';
 import {
   Award,
   BookOpenCheck,
@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 
 export default function TeacherProfilePage({ params }: { params: { id: string } }) {
-  const { user, profile, isAdmin, isTeacher, hasActiveSub } = useAuth();
+  const { user, profile, isAdmin, isModerator, isTeacher, hasActiveSub } = useAuth();
   const [teacher, setTeacher] = useState<TeacherProfileData | null>(null);
   const [subjectPrices, setSubjectPrices] = useState<SubjectSessionPrice[]>([]);
   const [posts, setPosts] = useState<TeacherPost[]>([]);
@@ -59,7 +59,13 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     setTeacherLoadError('');
     setTeacher(null);
     try {
-      const teacherResponse = await fetch(`/api/teachers?uid=${encodeURIComponent(params.id)}`, {
+      const teacherParams = new URLSearchParams({ uid: params.id });
+      if (isAdmin || isModerator) {
+        teacherParams.set('includeHidden', '1');
+      } else if (profile?.uid) {
+        teacherParams.set('studentUid', profile.uid);
+      }
+      const teacherResponse = await fetch(`/api/teachers?${teacherParams.toString()}`, {
         cache: 'no-store',
       });
       const teacherData = await teacherResponse.json();
@@ -111,7 +117,7 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     } finally {
       setLoading(false);
     }
-  }, [params.id, profile?.uid]);
+  }, [params.id, profile?.uid, isAdmin, isModerator]);
 
   useEffect(() => {
     loadTeacherAndBooking();
@@ -146,17 +152,21 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
     return () => window.clearInterval(intervalId);
   }, [profile?.uid, myBooking?.id, myBooking?.status]);
 
-  const finalSubjectOptions = teacher?.subjects || [];
+  const finalSubjectOptions = teacher
+    ? [
+        ...(teacher.subjects || []),
+        ...(teacher.enableAllSubjectsPricing ? [ALL_SUBJECTS_LABEL] : []),
+      ]
+    : [];
   const selectedSubjectPrice = subjectPrices.find(
     (price) => normalizeSubjectName(price.subject) === normalizeSubjectName(selectedSubject)
   );
 
   useEffect(() => {
-    const subjects = teacher?.subjects || [];
-    if (subjects.length > 0 && (!selectedSubject || !subjects.includes(selectedSubject))) {
-      setSelectedSubject(subjects[0]);
+    if (finalSubjectOptions.length > 0 && (!selectedSubject || !finalSubjectOptions.includes(selectedSubject))) {
+      setSelectedSubject(finalSubjectOptions[0]);
     }
-  }, [teacher?.uid, teacher?.subjects, selectedSubject]);
+  }, [teacher?.uid, teacher?.subjects, teacher?.enableAllSubjectsPricing, selectedSubject]);
 
   useEffect(() => {
     if (!myBooking || myBooking.status !== 'active_paid') return;
@@ -599,8 +609,12 @@ export default function TeacherProfilePage({ params }: { params: { id: string } 
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-500">المادة:</span>
-                      <span className="font-black text-slate-900 dark:text-white">{myBooking.subject}</span>
+                      <span className="font-bold text-slate-500">المادة / المقرر:</span>
+                      <span className="font-black text-slate-900 dark:text-white">
+                        {myBooking.allSubjectsUnlocked
+                          ? `جميع المواد (${(myBooking.unlockedSubjects || []).join('، ')})`
+                          : myBooking.subject}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-500">الحالة:</span>

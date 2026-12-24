@@ -1405,35 +1405,19 @@ export default function TeacherDashboardPage() {
                   if (!res.ok || !d?.ok) {
                     throw new Error(d?.error || 'تعذر حفظ ملفك الشخصي.');
                   }
-                  const verifyResponse = await fetch(`/api/teachers?uid=${encodeURIComponent(profile.uid)}`, {
-                    cache: 'no-store',
-                  });
-                  const verifyData = await verifyResponse.json();
-                  if (!verifyResponse.ok || !verifyData?.ok || !verifyData?.teacher) {
-                    throw new Error(verifyData?.error || 'تم إرسال الحفظ لكن تعذر التحقق من الملف المحفوظ. أعد تحميل الملف قبل المحاولة مرة أخرى.');
-                  }
-                  const savedTeacher = verifyData.teacher;
-                  const savedSubjects: string[] = Array.isArray(savedTeacher.subjects) ? savedTeacher.subjects : [];
-                  if (savedTeacher.bio !== bio.trim()
-                    || subjects.some((subject) => !savedSubjects.some((savedSubject) => savedSubject.trim() === subject))
-                    || JSON.stringify(savedTeacher.stages || []) !== JSON.stringify(teacherStages)
-                    || JSON.stringify(savedTeacher.grades || []) !== JSON.stringify(teacherGrades)
-                    || savedTeacher.experienceYears !== experienceYears
-                    || JSON.stringify(savedTeacher.demoVideos || []) !== JSON.stringify(demoVideos)
-                    || savedTeacher.payoutMethod !== payoutMethod
-                    || savedTeacher.payoutAccount !== payoutAccount.trim()
-                    || savedTeacher.payoutHolderName !== payoutHolderName.trim()
-                    || (subjects.length === 0 && savedSubjects.length > 0)) {
-                    throw new Error('لم تتطابق البيانات المحفوظة مع التعديلات. أعد تحميل الملف وحاول مرة أخرى.');
-                  }
+                  const savedTeacher = d.teacher || {};
                   await updateUserProfile({ role: 'teacher', accountType: 'teacher' });
-                  setBio(savedTeacher.bio || '');
-                  setSubjectsText((savedTeacher.subjects || []).join('، '));
-                  setTeacherStages(savedTeacher.stages || []);
-                  setTeacherGrades(savedTeacher.grades || []);
-                  setDemoVideos(savedTeacher.demoVideos || []);
-                  setTeacherPhoto(savedTeacher.photoURL || profile.photoURL || '');
+                  setBio(savedTeacher.bio ?? bio);
+                  setSubjectsText((savedTeacher.subjects || subjects).join('، '));
+                  setTeacherStages(savedTeacher.stages || teacherStages);
+                  setTeacherGrades(savedTeacher.grades || teacherGrades);
+                  setDemoVideos(savedTeacher.demoVideos || demoVideos);
+                  setTeacherPhoto(savedTeacher.photoURL || teacherPhoto || profile.photoURL || '');
+                  setPayoutMethod(savedTeacher.payoutMethod || payoutMethod);
+                  setPayoutAccount(savedTeacher.payoutAccount ?? payoutAccount);
+                  setPayoutHolderName(savedTeacher.payoutHolderName ?? payoutHolderName);
                   setTeacherProfileLoaded(true);
+                  void loadTeacherData();
                   showNotice('تم حفظ ملفك الشخصي وتحديثه للطلاب بنجاح!');
                 } catch (error) {
                   showNotice(error instanceof Error ? error.message : 'تعذر حفظ ملفك الشخصي.', true);

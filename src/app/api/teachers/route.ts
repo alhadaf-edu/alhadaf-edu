@@ -9,16 +9,34 @@ export const dynamic = 'force-dynamic';
 
 const TEACHERS_KEY = 'teachers_profiles';
 
+function isTeacherVisibleToStudent(teacher: TeacherProfileData, studentUid?: string | null): boolean {
+  const mode = teacher.visibilityMode || 'all';
+  if (mode === 'hidden') return false;
+  if (studentUid && Array.isArray(teacher.hiddenFromStudentIds) && teacher.hiddenFromStudentIds.includes(studentUid)) {
+    return false;
+  }
+  if (mode === 'selected') {
+    if (!studentUid) return false;
+    return Array.isArray(teacher.visibleToStudentIds) && teacher.visibleToStudentIds.includes(studentUid);
+  }
+  return true;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const uid = req.nextUrl.searchParams.get('uid');
     const country = req.nextUrl.searchParams.get('country');
+    const studentUid = req.nextUrl.searchParams.get('studentUid');
+    const includeHidden = req.nextUrl.searchParams.get('includeHidden') === '1';
     const teachers = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, [], { throwOnError: true });
 
     if (uid) {
       const teacher = teachers
         .filter((item) => item.uid === uid)
         .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0] || null;
+      if (teacher && !includeHidden && !isTeacherVisibleToStudent(teacher, studentUid)) {
+        return NextResponse.json({ ok: true, teacher: null, hidden: true });
+      }
       return NextResponse.json({ ok: true, teacher });
     }
 
@@ -33,7 +51,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, teachers: Array.from(latestByUid.values()) });
+    const result = Array.from(latestByUid.values()).filter((teacher) =>
+      includeHidden ? true : isTeacherVisibleToStudent(teacher, studentUid)
+    );
+
+    return NextResponse.json({ ok: true, teachers: result });
   } catch (error) {
     console.error('Teacher profile read failed:', error);
     return NextResponse.json({ ok: false, error: 'تعذر تحميل ملفات المعلمين من التخزين.', teachers: [] }, { status: 500 });
@@ -52,7 +74,8 @@ export async function POST(req: NextRequest) {
     if (!uid) {
       return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
     }
-    if (uid !== caller.uid) {
+    const isSupervisorOrAdmin = caller.role === 'SUPER_ADMIN' || caller.role === 'COUNTRY_SUPERVISOR';
+    if (uid !== caller.uid && !isSupervisorOrAdmin) {
       return NextResponse.json({ ok: false, error: 'معرّف الملف لا يطابق الحساب المسجل.' }, { status: 403 });
     }
     const isTeacherOnboarding =
@@ -63,6 +86,7 @@ export async function POST(req: NextRequest) {
       Array.isArray(body?.subjects) && body.subjects.length > 0 &&
       Boolean(String(body?.payoutAccount || '').trim());
     if (
+      !isSupervisorOrAdmin &&
       caller.role !== 'TEACHER' &&
       String(caller.profile.accountType || '').toLowerCase() !== 'teacher' &&
       !isTeacherOnboarding
@@ -109,6 +133,16 @@ export async function POST(req: NextRequest) {
       payoutHolderName: body?.payoutHolderName !== undefined ? String(body.payoutHolderName).trim() : current?.payoutHolderName,
       agreedToCharter: body?.agreedToCharter !== undefined ? Boolean(body.agreedToCharter) : current?.agreedToCharter,
       agreedToCharterAt: body?.agreedToCharterAt || current?.agreedToCharterAt,
+      visibilityMode: isSupervisorOrAdmin && body?.visibilityMode ? body.visibilityMode : current?.visibilityMode || 'all',
+      visibleToStudentIds: isSupervisorOrAdmin && Array.isArray(body?.visibleToStudentIds)
+        ? body.visibleToStudentIds
+        : current?.visibleToStudentIds || [],
+      hiddenFromStudentIds: isSupervisorOrAdmin && Array.isArray(body?.hiddenFromStudentIds)
+        ? body.hiddenFromStudentIds
+        : current?.hiddenFromStudentIds || [],
+      enableAllSubjectsPricing: isSupervisorOrAdmin && body?.enableAllSubjectsPricing !== undefined
+        ? Boolean(body.enableAllSubjectsPricing)
+        : current?.enableAllSubjectsPricing || false,
       updatedAt: new Date().toISOString(),
     };
 
@@ -129,8 +163,13 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
+    const caller = await authenticateLiveClassRequest(req);
     const adminEmail = String(body?.adminEmail || '').trim().toLowerCase();
-    if (adminEmail !== ADMIN_EMAIL) {
+    const isAuthorized =
+      adminEmail === ADMIN_EMAIL ||
+      caller?.role === 'SUPER_ADMIN' ||
+      caller?.role === 'COUNTRY_SUPERVISOR';
+    if (!isAuthorized) {
       return NextResponse.json({ ok: false, error: 'غير مصرح لك.' }, { status: 403 });
     }
 
@@ -145,20 +184,65 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'المعلم غير موجود.' }, { status: 404 });
     }
 
+    const current = existing[idx];
     const updated: TeacherProfileData = {
-      ...existing[idx],
-      sessionPriceSAR: Number(body?.sessionPriceSAR ?? existing[idx].sessionPriceSAR) || 50,
-      sessionPriceEGP: Number(body?.sessionPriceEGP ?? existing[idx].sessionPriceEGP) || 150,
-      teacherPayoutSAR: Number(body?.teacherPayoutSAR ?? existing[idx].teacherPayoutSAR ?? existing[idx].sessionPriceSAR) || 40,
-      teacherPayoutEGP: Number(body?.teacherPayoutEGP ?? existing[idx].teacherPayoutEGP ?? existing[idx].sessionPriceEGP) || 120,
+      ...current,
+      displayName: body?.displayName !== undefined ? String(body.displayName).trim() : current.displayName,
+      bio: body?.bio !== undefined ? String(body.bio).trim() : current.bio,
+      country: body?.country || current.country,
+      stages: Array.isArray(body?.stages) ? body.stages : current.stages,
+      grades: Array.isArray(body?.grades) ? body.grades : current.grades,
+      subjects: Array.isArray(body?.subjects)
+        ? body.subjects.map((s: any) => String(s || '').trim()).filter(Boolean)
+        : current.subjects,
+      experienceYears: body?.experienceYears !== undefined ? Number(body.experienceYears) || 1 : current.experienceYears,
+      sessionPriceSAR: Number(body?.sessionPriceSAR ?? current.sessionPriceSAR) || 50,
+      sessionPriceEGP: Number(body?.sessionPriceEGP ?? current.sessionPriceEGP) || 150,
+      teacherPayoutSAR: Number(body?.teacherPayoutSAR ?? current.teacherPayoutSAR ?? current.sessionPriceSAR) || 40,
+      teacherPayoutEGP: Number(body?.teacherPayoutEGP ?? current.teacherPayoutEGP ?? current.sessionPriceEGP) || 120,
+      payoutMethod: body?.payoutMethod || current.payoutMethod,
+      payoutAccount: body?.payoutAccount !== undefined ? String(body.payoutAccount).trim() : current.payoutAccount,
+      payoutHolderName: body?.payoutHolderName !== undefined ? String(body.payoutHolderName).trim() : current.payoutHolderName,
+      visibilityMode: body?.visibilityMode || current.visibilityMode || 'all',
+      visibleToStudentIds: Array.isArray(body?.visibleToStudentIds) ? body.visibleToStudentIds : current.visibleToStudentIds || [],
+      hiddenFromStudentIds: Array.isArray(body?.hiddenFromStudentIds) ? body.hiddenFromStudentIds : current.hiddenFromStudentIds || [],
+      enableAllSubjectsPricing: body?.enableAllSubjectsPricing !== undefined
+        ? Boolean(body.enableAllSubjectsPricing)
+        : current.enableAllSubjectsPricing,
       updatedAt: new Date().toISOString(),
     };
 
-    existing[idx] = updated;
-    await writeJsonStore(TEACHERS_KEY, existing);
+    const nextList = [updated, ...existing.filter((t) => t.uid !== uid)];
+    await writeJsonStore(TEACHERS_KEY, nextList);
     return NextResponse.json({ ok: true, teacher: updated });
   } catch (error) {
-    console.error('Teacher pricing update failed:', error);
-    return NextResponse.json({ ok: false, error: 'تعذر تحديث الأسعار.' }, { status: 500 });
+    console.error('Teacher profile update failed:', error);
+    return NextResponse.json({ ok: false, error: 'تعذر تحديث بيانات المعلم.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const caller = await authenticateLiveClassRequest(req);
+    const adminEmail = String(req.nextUrl.searchParams.get('adminEmail') || '').trim().toLowerCase();
+    const uid = String(req.nextUrl.searchParams.get('uid') || '').trim();
+    const isAuthorized =
+      adminEmail === ADMIN_EMAIL ||
+      caller?.role === 'SUPER_ADMIN' ||
+      caller?.role === 'COUNTRY_SUPERVISOR';
+    if (!isAuthorized) {
+      return NextResponse.json({ ok: false, error: 'غير مصرح لك بحذف صفحة المعلم.' }, { status: 403 });
+    }
+    if (!uid) {
+      return NextResponse.json({ ok: false, error: 'معرّف المعلم مفقود.' }, { status: 400 });
+    }
+
+    const existing = await readJsonStore<TeacherProfileData[]>(TEACHERS_KEY, [], { throwOnError: true });
+    const filtered = existing.filter((t) => t.uid !== uid);
+    await writeJsonStore(TEACHERS_KEY, filtered);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error('Teacher delete failed:', error);
+    return NextResponse.json({ ok: false, error: 'تعذر حذف صفحة المعلم.' }, { status: 500 });
   }
 }
