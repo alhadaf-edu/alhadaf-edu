@@ -1448,14 +1448,13 @@ export default function LiveClassRoomPage() {
       }
 
       const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-      const initialResourceType = isPdf
+      const isOfficeDoc = /\.(ppt|pptx|doc|docx|xls|xlsx)$/i.test(file.name);
+      const initialResourceType = file.type.startsWith('image/')
         ? 'image'
-        : file.type.startsWith('image/')
-          ? 'image'
-          : file.type.startsWith('video/')
-            ? 'video'
-            : 'raw';
-      const resourceTypes = isPdf ? ['image', 'raw'] : [initialResourceType];
+        : file.type.startsWith('video/')
+          ? 'video'
+          : 'raw';
+      const resourceTypes = isPdf ? ['raw', 'image'] : [initialResourceType];
       let uploadData: { secure_url?: string; url?: string; error?: { message?: string } } | undefined;
       let lastUploadError = 'تعذر رفع الملف إلى Cloudinary.';
 
@@ -1484,7 +1483,11 @@ export default function LiveClassRoomPage() {
 
       const fileInfo = {
         name: file.name,
-        type: isPdf ? 'application/pdf' : file.type,
+        type: isPdf
+          ? 'application/pdf'
+          : isOfficeDoc
+            ? 'application/vnd.ms-powerpoint'
+            : file.type,
         url: fileUrl,
       };
       let isPublicHttpsUrl = false;
@@ -2288,7 +2291,59 @@ export default function LiveClassRoomPage() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={sharedFile.url} alt={sharedFile.name} className="max-w-full max-h-full object-contain" />
                 ) : sharedFile.type === 'application/pdf' || /\.pdf$/i.test(sharedFile.name) ? (
-                  <iframe src={sharedFile.url} className="w-full h-full border-0 rounded-2xl" title={sharedFile.name} />
+                  <div className="relative w-full h-full flex flex-col">
+                    <iframe
+                      src={`https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(sharedFile.url)}`}
+                      className="w-full flex-1 border-0 rounded-2xl bg-white"
+                      title={sharedFile.name}
+                    />
+                    <div className="flex items-center justify-center gap-3 py-2 bg-slate-900/90 border-t border-slate-800 text-xs">
+                      <a
+                        href={sharedFile.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-bold"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح الـ PDF في نافذة جديدة</span>
+                      </a>
+                      <a
+                        href={sharedFile.url}
+                        download={sharedFile.name}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تحميل</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : /\.(ppt|pptx|doc|docx|xls|xlsx)$/i.test(sharedFile.name) ? (
+                  <div className="relative w-full h-full flex flex-col">
+                    <iframe
+                      src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(sharedFile.url)}`}
+                      className="w-full flex-1 border-0 rounded-2xl bg-white"
+                      title={sharedFile.name}
+                    />
+                    <div className="flex items-center justify-center gap-3 py-2 bg-slate-900/90 border-t border-slate-800 text-xs">
+                      <a
+                        href={`https://docs.google.com/gview?embedded=false&url=${encodeURIComponent(sharedFile.url)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-600 hover:bg-primary-500 text-white rounded-lg font-bold"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح العرض التقديمي في نافذة جديدة</span>
+                      </a>
+                      <a
+                        href={sharedFile.url}
+                        download={sharedFile.name}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تحميل الملف</span>
+                      </a>
+                    </div>
+                  </div>
                 ) : (
                   <div className="text-center p-8 space-y-4">
                     <FileText className="w-16 h-16 text-slate-400 mx-auto" />

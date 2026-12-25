@@ -111,11 +111,26 @@ function upsertUserInLocalList(profile: UserProfile) {
   } catch {}
 }
 
+async function syncProfileToServer(profile: UserProfile) {
+  try {
+    await fetch('/api/auth/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {}
+}
+
 async function syncProfileToFirestore(profile: UserProfile) {
+  void syncProfileToServer(profile);
   if (!db) return;
   try {
     const userRef = doc(db, 'users', profile.uid);
-    await setDoc(userRef, profile, { merge: true });
+    await Promise.race([
+      setDoc(userRef, profile, { merge: true }),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
   } catch (err) {
     console.warn('Firestore user profile sync notice:', err);
   }
@@ -209,25 +224,83 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           })
           .catch(() => {});
 
+        const serverProfilePromise = fetch(
+          `/api/auth/profile?uid=${encodeURIComponent(currentUser.uid)}`,
+          { cache: 'no-store' }
+        )
+          .then((r) => r.json())
+          .catch(() => null);
+
         const teacherRecordPromise = fetch(
           `/api/teachers?uid=${encodeURIComponent(currentUser.uid)}`,
           { cache: 'no-store' }
         )
           .then((response) => response.json())
-          .then((data) => Boolean(data?.ok && data.teacher?.uid === currentUser.uid))
+          .then((data) => (data?.ok && data.teacher?.uid === currentUser.uid ? data.teacher : null))
           .catch((error) => {
             console.warn('Teacher profile lookup failed:', error);
-            return false;
+            return null;
           });
+
         const cachedProfileIsTeacher =
           String(initialProfile.accountType || '').toLowerCase() === 'teacher' ||
           normalizeRole(initialProfile.role, currentUser.email) === 'TEACHER';
 
-        // 2. Background Firestore sync (non-blocking)
+        // 2. Always resolve authoritative profile from server (/api/auth/profile + /api/teachers)
+        Promise.all([serverProfilePromise, teacherRecordPromise]).then(([serverRes, teacherRecord]) => {
+          const remoteFromServer = serverRes?.ok && serverRes?.profile ? (serverRes.profile as Partial<UserProfile>) : null;
+          const isRegisteredTeacher = Boolean(teacherRecord) || Boolean(serverRes?.isTeacher);
+
+          if (!remoteFromServer && !isRegisteredTeacher) return;
+
+          setProfile((prev) => {
+            const base = prev && prev.uid === currentUser.uid ? prev : initialProfile;
+            const merged: UserProfile = {
+              ...base,
+              ...(remoteFromServer || {}),
+              ...(teacherRecord
+                ? {
+                    displayName: remoteFromServer?.displayName || teacherRecord.displayName || base.displayName,
+                    photoURL: remoteFromServer?.photoURL || teacherRecord.photoURL || base.photoURL,
+                    country: remoteFromServer?.country || teacherRecord.country || base.country,
+                    telegramId: remoteFromServer?.telegramId || teacherRecord.telegramId || base.telegramId,
+                  }
+                : {}),
+              uid: currentUser.uid,
+            };
+
+            const isTeacherAccount =
+              isRegisteredTeacher ||
+              cachedProfileIsTeacher ||
+              String(merged.accountType || '').toLowerCase() === 'teacher' ||
+              normalizeRole(merged.role, merged.email || currentUser.email) === 'TEACHER';
+
+            if (isAdminUser) {
+              merged.role = 'superadmin';
+            } else if (isTeacherAccount) {
+              merged.role = 'teacher';
+              merged.accountType = 'teacher';
+            }
+
+            if (merged.country && !isAdminUser) {
+              setNeedsCurriculumSelection(false);
+              try { localStorage.setItem(COUNTRY_STORAGE_KEY, merged.country); } catch {}
+            }
+            try {
+              localStorage.setItem(`alhadaf_user_${currentUser.uid}`, JSON.stringify(merged));
+              upsertUserInLocalList(merged);
+            } catch {}
+
+            return merged;
+          });
+        }).catch(() => {});
+
+        // 3. Background Firestore sync (non-blocking)
         if (db) {
           const userDocRef = doc(db, 'users', currentUser.uid);
           getDoc(userDocRef).then(async (userSnap) => {
-            const isRegisteredTeacher = await teacherRecordPromise;
+            const teacherRecord = await teacherRecordPromise;
+            const isRegisteredTeacher = Boolean(teacherRecord);
             if (userSnap.exists()) {
               const remoteProfile = {
                 ...initialProfile,
