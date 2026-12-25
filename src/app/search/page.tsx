@@ -90,6 +90,8 @@ function SearchContent() {
     elementary: 'الابتدائية',
     middle: 'المتوسطة / الإعدادية',
     secondary: 'الثانوية',
+    qudurat: 'القدرات العامة',
+    tahsili: 'التحصيلي',
     primary: 'الابتدائية',
     general: 'عام / لكافة المراحل',
   };
@@ -193,7 +195,9 @@ function SearchContent() {
                 {[{ id: '' as StageType | '', name: 'الكل' }, 
                   { id: 'elementary' as StageType, name: 'الابتدائية' },
                   { id: 'middle' as StageType, name: 'المتوسطة / الإعدادية' },
-                  { id: 'secondary' as StageType, name: 'الثانوية' }
+                  { id: 'secondary' as StageType, name: 'الثانوية' },
+                  { id: 'qudurat' as StageType, name: 'القدرات' },
+                  { id: 'tahsili' as StageType, name: 'التحصيلي' }
                 ].map((s) => (
                   <button
                     key={s.id}

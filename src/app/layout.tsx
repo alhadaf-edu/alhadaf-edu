@@ -32,10 +32,10 @@ const cairo = Cairo({
 
 export const metadata: Metadata = {
   title: {
-    default: 'منصة الهداف التعليمي | alhadaaf edu | دروس وشروحات المناهج العربية',
-    template: '%s | الهداف التعليمي alhadaaf',
+    default: 'منصة الهداف التعليمية | alhadaaf edu | دروس وشروحات المناهج العربية',
+    template: '%s | الهداف التعليمية alhadaaf',
   },
-  description: 'الهداف التعليمي (alhadaaf edu) — المنصة التعليمية الرائدة لشرح المناهج الدراسية لجميع المراحل (ابتدائي، متوسط، إعدادي، ثانوي) في مصر والسعودية والإمارات والكويت والأردن. ملخصات PDF، حصص مباشرة تفاعلية، واختبارات قياس وقدرات وتحصيلي.',
+  description: 'الهداف التعليمية (alhadaaf edu) — المنصة التعليمية الرائدة لشرح المناهج الدراسية لجميع المراحل (ابتدائي، متوسط، إعدادي، ثانوي) في مصر والسعودية والإمارات والكويت والأردن. ملخصات PDF، حصص مباشرة تفاعلية، واختبارات قياس وقدرات وتحصيلي.',
   keywords: [
     // الاسم بالإنجليزي بصيغة alhadaaf المطلوبة وكل مشتقاتها
     'alhadaaf',
@@ -49,15 +49,15 @@ export const metadata: Metadata = {
     // الاسم بالعربي بجميع أشكاله الإملائية والشائعة
     'الهداف',
     'الهدف',
-    'الهداف التعليمي',
+    'الهداف التعليمية',
     'الهداف التعليمية',
     'منصة الهداف',
-    'منصة الهداف التعليمي',
+    'منصة الهداف التعليمية',
     'منصة الهداف التعليمية',
     'منصة الْهَدَّاف التعليمية',
     'قناة الهداف التعليمية',
     'موقع الهداف',
-    'موقع الهداف التعليمي',
+    'موقع الهداف التعليمية',
     'موقع الهداف التعليمية',
     'الاهداف التعليمية',
     // الكلمات التعليمية المستهدفة في البحث
@@ -86,9 +86,9 @@ export const metadata: Metadata = {
     'دروس اون لاين',
     'منصة تعليم عن بعد'
   ],
-  authors: [{ name: 'الهداف التعليمي alhadaaf edu', url: 'https://alhadaf-edu.vercel.app' }],
-  creator: 'الهداف التعليمي alhadaaf',
-  publisher: 'الهداف التعليمي alhadaaf',
+  authors: [{ name: 'الهداف التعليمية alhadaaf edu', url: 'https://alhadaf-edu.vercel.app' }],
+  creator: 'الهداف التعليمية alhadaaf',
+  publisher: 'الهداف التعليمية alhadaaf',
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://alhadaf-edu.vercel.app'),
   alternates: {
     canonical: 'https://alhadaf-edu.vercel.app',
@@ -102,21 +102,21 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'ar_AR',
     url: 'https://alhadaf-edu.vercel.app',
-    title: 'الهداف التعليمي | alhadaaf edu | شروحات المناهج العربية والحصص المباشرة',
-    description: 'منصة الهداف التعليمي (alhadaaf edu) — شروحات تفاعلية، اختبارات ذكية، ملخصات ومذكرات PDF، وحصص افتراضية مباشرة لكل المراحل التعليمية.',
-    siteName: 'الهداف التعليمي | alhadaaf',
+    title: 'الهداف التعليمية | alhadaaf edu | شروحات المناهج العربية والحصص المباشرة',
+    description: 'منصة الهداف التعليمية (alhadaaf edu) — شروحات تفاعلية، اختبارات ذكية، ملخصات ومذكرات PDF، وحصص افتراضية مباشرة لكل المراحل التعليمية.',
+    siteName: 'الهداف التعليمية | alhadaaf',
     images: [
       {
         url: '/logo.png',
         width: 512,
         height: 512,
-        alt: 'شعار الهداف التعليمي alhadaaf edu',
+        alt: 'شعار الهداف التعليمية alhadaaf edu',
       }
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'الهداف التعليمي | alhadaaf edu',
+    title: 'الهداف التعليمية | alhadaaf edu',
     description: 'شروحات المناهج العربية والحصص المباشرة والاختبارات التفاعلية لجميع المراحل.',
     images: ['/logo.png'],
   },
@@ -149,8 +149,8 @@ export default function RootLayout({
     {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      name: 'الهداف التعليمي | alhadaaf',
-      alternateName: ['alhadaaf', 'alhadaaf edu', 'منصة الهداف التعليمي', 'الهداف التعليمية', 'منصة الهداف', 'alhadaf'],
+      name: 'الهداف التعليمية | alhadaaf',
+      alternateName: ['alhadaaf', 'alhadaaf edu', 'منصة الهداف التعليمية', 'الهداف التعليمية', 'منصة الهداف', 'alhadaf'],
       url: 'https://alhadaf-edu.vercel.app',
       potentialAction: {
         '@type': 'SearchAction',
@@ -161,12 +161,12 @@ export default function RootLayout({
     {
       '@context': 'https://schema.org',
       '@type': 'EducationalOrganization',
-      name: 'الهداف التعليمي (alhadaaf edu)',
-      alternateName: ['alhadaaf', 'alhadaaf edu', 'منصة الهداف', 'الهداف التعليمية', 'منصة الهداف التعليمي', 'alhadaf', 'alhadaf edu'],
+      name: 'الهداف التعليمية (alhadaaf edu)',
+      alternateName: ['alhadaaf', 'alhadaaf edu', 'منصة الهداف', 'الهداف التعليمية', 'منصة الهداف التعليمية', 'alhadaf', 'alhadaf edu'],
       url: 'https://alhadaf-edu.vercel.app',
       logo: 'https://alhadaf-edu.vercel.app/logo.png',
       image: 'https://alhadaf-edu.vercel.app/logo.png',
-      description: 'الهداف التعليمي (alhadaaf edu) — منصة تعليمية عربية شاملة لشروحات المناهج الدراسية والحصص المباشرة والاختبارات التفاعلية.',
+      description: 'الهداف التعليمية (alhadaaf edu) — منصة تعليمية عربية شاملة لشروحات المناهج الدراسية والحصص المباشرة والاختبارات التفاعلية.',
       email: 'alhadaafpro@gmail.com',
       sameAs: [
         'https://www.youtube.com/channel/UCb9BGNPlPd2dzg9lJsIaFYQ',
@@ -178,9 +178,9 @@ export default function RootLayout({
         '@type': 'OfferCatalog',
         name: 'الدروس والحصص التعليمية',
         itemListElement: [
-          { '@type': 'Course', name: 'شرح المناهج السعودية', provider: { '@type': 'Organization', name: 'الهداف التعليمي alhadaaf' } },
-          { '@type': 'Course', name: 'شرح المناهج المصرية', provider: { '@type': 'Organization', name: 'الهداف التعليمي alhadaaf' } },
-          { '@type': 'Course', name: 'حصص مباشرة تفاعلية', provider: { '@type': 'Organization', name: 'الهداف التعليمي alhadaaf' } },
+          { '@type': 'Course', name: 'شرح المناهج السعودية', provider: { '@type': 'Organization', name: 'الهداف التعليمية alhadaaf' } },
+          { '@type': 'Course', name: 'شرح المناهج المصرية', provider: { '@type': 'Organization', name: 'الهداف التعليمية alhadaaf' } },
+          { '@type': 'Course', name: 'حصص مباشرة تفاعلية', provider: { '@type': 'Organization', name: 'الهداف التعليمية alhadaaf' } },
         ]
       }
     }

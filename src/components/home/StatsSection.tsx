@@ -1,18 +1,17 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
-import { Video, HelpCircle, Users, Globe2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Video, HelpCircle, Users, Crown, Globe2 } from 'lucide-react';
 import { useLessons } from '@/context/LessonsContext';
 import { useAuth } from '@/context/AuthContext';
 import { getCountryInfo, ARAB_COUNTRIES } from '@/lib/curriculumData';
-import { db } from '@/lib/firebase';
-import { getDocs, collection } from 'firebase/firestore';
 import { useStaggerReveal } from '@/hooks/useScrollReveal';
 
 export default function StatsSection() {
   const { selectedCountry, lessons, quizzes } = useLessons();
   const { profile } = useAuth();
-  const [usersCount, setUsersCount] = useState<number>(0);
+  const [studentsCount, setStudentsCount] = useState<number>(0);
+  const [subscribersCount, setSubscribersCount] = useState<number>(0);
 
   const activeCountryCode = profile?.country || selectedCountry || 'sa';
   const country = getCountryInfo(activeCountryCode);
@@ -27,16 +26,22 @@ export default function StatsSection() {
 
   useEffect(() => {
     let isMounted = true;
-    const fetchRealUsersCount = async () => {
-      if (!db) return;
+    const fetchRealStats = async () => {
       try {
-        const snap = await getDocs(collection(db, 'users'));
-        if (isMounted) setUsersCount(snap.size);
+        const res = await fetch('/api/stats', { cache: 'no-store' });
+        const data = await res.json();
+        if (isMounted && data?.ok) {
+          setStudentsCount(Number(data.registeredStudentsCount) || 0);
+          setSubscribersCount(Number(data.activeSubscribersCount) || 0);
+        }
       } catch {
-        if (isMounted) setUsersCount(0);
+        if (isMounted) {
+          setStudentsCount(0);
+          setSubscribersCount(0);
+        }
       }
     };
-    fetchRealUsersCount();
+    fetchRealStats();
     return () => { isMounted = false; };
   }, []);
 
@@ -65,12 +70,21 @@ export default function StatsSection() {
     },
     {
       icon: Users,
-      value: usersCount.toLocaleString('ar-EG'),
-      label: 'مشترك مسجل بالمنصة',
-      desc: 'بيانات حقيقية للمستخدمين المسجلين',
+      value: studentsCount.toLocaleString('ar-EG'),
+      label: 'طالب مسجل بالمنصة',
+      desc: 'إجمالي الطلاب المسجلين فعلياً',
       color: 'text-emerald-600 dark:text-emerald-400',
       bg:    'bg-emerald-50 dark:bg-emerald-950/60',
       ring:  'ring-emerald-500/20',
+    },
+    {
+      icon: Crown,
+      value: subscribersCount.toLocaleString('ar-EG'),
+      label: 'مشترك مفعّل بالمنصة',
+      desc: 'الاشتراكات والحجوزات المفعّلة',
+      color: 'text-[#F57005] dark:text-gold-400',
+      bg:    'bg-orange-50 dark:bg-amber-950/60',
+      ring:  'ring-orange-500/20',
     },
     {
       icon: Globe2,
@@ -87,7 +101,7 @@ export default function StatsSection() {
     <section className="relative -mt-10 z-20 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div
         ref={sectionRef}
-        className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5"
       >
         {stats.map((stat, idx) => {
           const Icon = stat.icon;

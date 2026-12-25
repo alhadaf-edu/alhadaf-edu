@@ -17,7 +17,7 @@ export interface CountryInfo {
   isActive?: boolean;
 }
 
-export type StageType = 'elementary' | 'middle' | 'secondary' | 'primary' | 'general';
+export type StageType = 'elementary' | 'middle' | 'secondary' | 'qudurat' | 'tahsili' | 'primary' | 'general';
 
 export interface StageInfo {
   id: StageType;

@@ -182,7 +182,7 @@ export default function Navbar() {
                 الهَدَّاف
               </span>
               <span className="inline-flex rounded-md bg-[#4F5DE4]/10 text-[#4F5DE4] dark:bg-[#4F5DE4]/20 dark:text-[#aab5f5] px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black border border-[#4F5DE4]/20 whitespace-nowrap">
-                التعليمي
+                التعليمية
               </span>
             </div>
             <span className="hidden sm:flex items-center gap-1 text-[9px] font-semibold text-[#697585] dark:text-[#B3ADE1] leading-tight mt-0.5">

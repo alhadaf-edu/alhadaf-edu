@@ -29,6 +29,18 @@ export default function GradeBadge({ stage, gradeNumber, className = '', size = 
           bg: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60',
           dot: 'bg-amber-500',
         };
+      case 'qudurat':
+        return {
+          name: 'القدرات',
+          bg: 'bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800/60',
+          dot: 'bg-orange-500',
+        };
+      case 'tahsili':
+        return {
+          name: 'التحصيلي',
+          bg: 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/60',
+          dot: 'bg-purple-500',
+        };
       default:
         return {
           name: 'عام',

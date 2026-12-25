@@ -73,7 +73,7 @@ export default function HeroSection() {
             >
               <span className="text-lg leading-none">{countryInfo.flag}</span>
               <span className="text-xs sm:text-sm font-bold text-[#E0E3FD]">
-                منصة الهداف التعليمي (alhadaaf) — مناهج {countryInfo.name}
+                منصة الهداف التعليمية (alhadaaf) — مناهج {countryInfo.name}
               </span>
             </div>
 
@@ -82,7 +82,7 @@ export default function HeroSection() {
               ref={headingRef as React.RefObject<HTMLHeadingElement>}
               className={`reveal ${headingVisible ? 'visible' : ''} stagger-2 text-2xl sm:text-4xl lg:text-5xl font-black font-heading text-white leading-normal sm:leading-snug lg:leading-tight`}
             >
-              <span>الهَدَّاف التعليمي — طريقك نحو</span>
+              <span>الهَدَّاف التعليمية — طريقك نحو</span>
               <span className="block mt-1 sm:mt-2 text-transparent bg-clip-text bg-gradient-to-l from-[#F57005] via-[#fb923c] to-[#fde68a]">
                 القمة والدرجات الكاملة
               </span>

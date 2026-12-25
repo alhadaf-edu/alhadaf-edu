@@ -215,6 +215,24 @@ export const STAGES: StageInfo[] = [
     country: 'sa',
   },
   {
+    id: 'qudurat',
+    name: 'القدرات العامة',
+    description: 'قسم القدرات الكمي وقسم القدرات اللفظي',
+    iconName: 'Calculator',
+    color: 'from-amber-500 to-orange-600',
+    gradesCount: 1,
+    country: 'sa',
+  },
+  {
+    id: 'tahsili',
+    name: 'التحصيلي',
+    description: 'الاختبار التحصيلي الشامل للمرحلة الثانوية',
+    iconName: 'Atom',
+    color: 'from-purple-600 to-indigo-700',
+    gradesCount: 1,
+    country: 'sa',
+  },
+  {
     id: 'elementary',
     name: 'المرحلة الابتدائية',
     description: 'الصفوف من الأول إلى السادس الابتدائي • المنهج الجديد',
@@ -246,7 +264,7 @@ export const STAGES: StageInfo[] = [
 export function getStagesForCountry(country: CountryCode = 'eg'): StageInfo[] {
   let list = STAGES.filter(s => s.country === country);
   if (list.length === 0) {
-    list = STAGES.filter(s => s.country === 'sa');
+    list = STAGES.filter(s => s.country === 'sa' && s.id !== 'qudurat' && s.id !== 'tahsili');
   }
   return list;
 }
@@ -268,7 +286,9 @@ export const GRADES: GradeInfo[] = [
 
   { id: 'sec-1', name: 'السنة الأولى المشتركة', stage: 'secondary', gradeNumber: 1, stageNameAr: 'الثانوي', description: 'مسارات الثانوي المشترك والمواد العامة', iconName: 'Atom', country: 'sa' },
   { id: 'sec-2', name: 'الصف الثاني الثانوي', stage: 'secondary', gradeNumber: 2, stageNameAr: 'الثانوي', description: 'مسار عام، صحة، حاسب، وإدارة أعمال', iconName: 'Cpu', country: 'sa' },
-  { id: 'sec-3', name: 'الصف الثالث الثانوي', stage: 'secondary', gradeNumber: 3, stageNameAr: 'الثانوي', description: 'التخرج والتحضير للقدرات والتحصيلي', iconName: 'Sparkles', country: 'sa' },
+  { id: 'sec-3', name: 'الصف الثالث الثانوي', stage: 'secondary', gradeNumber: 3, stageNameAr: 'الثانوي', description: 'التخرج والمقررات الدراسية للثانوي', iconName: 'Sparkles', country: 'sa' },
+  { id: 'qudurat-1', name: 'أقسام القدرات (الكمي واللفظي)', stage: 'qudurat', gradeNumber: 1, stageNameAr: 'القدرات', description: 'القسم الكمي والقسم اللفظي', iconName: 'Calculator', country: 'sa' },
+  { id: 'tahsili-1', name: 'التحصيلي الشامل', stage: 'tahsili', gradeNumber: 1, stageNameAr: 'التحصيلي', description: 'الرياضيات والفيزياء والكيمياء والأحياء للتحصيلي', iconName: 'Atom', country: 'sa' },
 
   { id: 'eg-elem-1', name: 'الصف الأول الابتدائي', stage: 'elementary', gradeNumber: 1, stageNameAr: 'الابتدائي', description: 'المنهج المطور 2.0 واللغة العربية والحساب', iconName: 'Sparkles', country: 'eg' },
   { id: 'eg-elem-2', name: 'الصف الثاني الابتدائي', stage: 'elementary', gradeNumber: 2, stageNameAr: 'الابتدائي', description: 'العمليات الحسابية والقصص القرائية', iconName: 'Star', country: 'eg' },
@@ -315,6 +335,9 @@ export const SUBJECTS: SubjectInfo[] = [
   { id: 'bio-sec', name: 'الأحياء', code: 'BIO', stage: 'secondary', grades: [1, 2, 3], color: 'from-emerald-600 to-green-700', iconName: 'Dna', description: 'خصائص شوكيات الجلد، الحيوانات اللافقارية، والخلية', country: 'sa' },
   { id: 'chem-sec', name: 'الكيمياء', code: 'CHEM', stage: 'secondary', grades: [1, 2, 3], color: 'from-teal-600 to-emerald-800', iconName: 'FlaskConical', description: 'المادة وتغيراتها والحسابات الكيميائية', country: 'sa' },
   { id: 'math-sec', name: 'الرياضيات (مسارات)', code: 'MATH', stage: 'secondary', grades: [1, 2, 3], color: 'from-blue-600 to-indigo-700', iconName: 'Calculator', description: 'الدوال، المصفوفات، والتفاضل والتكامل', country: 'sa' },
+  { id: 'qudurat-quant', name: 'القدرات الكمي', code: 'QUD-Q', stage: 'qudurat', grades: [1], color: 'from-amber-500 to-orange-600', iconName: 'Calculator', description: 'مهارات الحساب والجبر والهندسة والإحصاء والمقارنات لاختبار القدرات العامة', country: 'sa' },
+  { id: 'qudurat-verbal', name: 'القدرات اللفظي', code: 'QUD-V', stage: 'qudurat', grades: [1], color: 'from-rose-600 to-pink-700', iconName: 'BookA', description: 'التناظر اللفظي، إكمال الجمل، الخطأ السياقي، واستيعاب المقروء', country: 'sa' },
+  { id: 'tahsili-all', name: 'التحصيلي', code: 'TAH', stage: 'tahsili', grades: [1], color: 'from-purple-600 to-indigo-700', iconName: 'Atom', description: 'التحصيل الدراسي الشامل في الرياضيات والفيزياء والكيمياء والأحياء', country: 'sa' },
 
   { id: 'eg-math-mid', name: 'الجبر والهندسة', code: 'MATH', stage: 'middle', grades: [1, 2, 3], color: 'from-blue-600 to-indigo-700', iconName: 'Calculator', description: 'الجبر والإحصاء، الهندسة المستوية والتحليلية وحساب المثلثات', country: 'eg' },
   { id: 'eg-science-mid', name: 'العلوم العامة', code: 'SCI', stage: 'middle', grades: [1, 2, 3], color: 'from-emerald-600 to-teal-700', iconName: 'FlaskConical', description: 'المادة وتركيبها، التفاعلات الكيميائية، والوراثة والكون', country: 'eg' },
@@ -325,10 +348,16 @@ export const SUBJECTS: SubjectInfo[] = [
   { id: 'eg-bio-sec', name: 'الأحياء (ثانوية عامة)', code: 'BIO', stage: 'secondary', grades: [1, 2, 3], color: 'from-emerald-600 to-green-700', iconName: 'Dna', description: 'الدعامة والحركة، التنسيق الهرموني، التكاثر، والبيولوجيا الجزيئية', country: 'eg' },
 ];
 
+const SAUDI_ONLY_SUBJECT_IDS = new Set([
+  'qudurat-quant',
+  'qudurat-verbal',
+  'tahsili-all',
+]);
+
 export function getSubjectsForCountry(country: CountryCode = 'eg', stage?: StageType, gradeNumber?: number) {
   let list = SUBJECTS.filter(s => s.country === country);
   if (list.length === 0) {
-    list = SUBJECTS.filter(s => s.country === 'sa');
+    list = SUBJECTS.filter(s => s.country === 'sa' && !SAUDI_ONLY_SUBJECT_IDS.has(s.id));
   }
   if (stage) {
     list = list.filter(s => s.stage === stage);
